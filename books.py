@@ -4,6 +4,7 @@ import re
 import shutil
 import sys
 import zipfile
+from collections import OrderedDict
 from pathlib import Path
 
 import pypdfium2 as pdfium
@@ -28,6 +29,8 @@ def natural_key(entry):
 
 class Book:
     def __init__(self, path):
+        self.cache = OrderedDict()
+        self.cache_bytes = 0
         self.path = Path(path).resolve()
         self.pdf = self.path.suffix.lower() == ".pdf"
         if self.pdf:
@@ -59,6 +62,21 @@ class Book:
             raise
 
     def render(self, index, width, height, fit_width, zoom):
+        key = (index, width, height, fit_width, zoom)
+        if key in self.cache:
+            self.cache.move_to_end(key)
+            return self.cache[key]
+        image = self._render(index, width, height, fit_width, zoom)
+        # Pillow commonly uses four bytes per pixel internally, including RGB.
+        size = image.width * image.height * 4
+        while self.cache and (self.cache_bytes + size > 64 * 1024**2 or len(self.cache) >= 8):
+            _, old = self.cache.popitem(last=False)
+            self.cache_bytes -= old.width * old.height * 4
+        self.cache[key] = image
+        self.cache_bytes += size
+        return image
+
+    def _render(self, index, width, height, fit_width, zoom):
         def scale(w, h):
             fit = width / w if fit_width else min(width / w, height / h)
             return min(fit * zoom, math.sqrt(12_000_000 / (w * h)), 16000 / max(w, h))
@@ -85,4 +103,6 @@ class Book:
                             Image.Resampling.LANCZOS)
 
     def close(self):
+        self.cache.clear()
+        self.cache_bytes = 0
         self.source.close()

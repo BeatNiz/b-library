@@ -12,7 +12,7 @@ try {
     $python = '.\.venv\Scripts\python.exe'
     & $python -m pip install -r requirements.txt
     if ($LASTEXITCODE) { throw 'Fallo al instalar las dependencias.' }
-    & $python -m PyInstaller --noconfirm --onefile --windowed --name B-Reader --collect-all tkinterdnd2 --collect-all pypdfium2_raw --add-binary "$Unrar;." reader.py
+    & $python -m PyInstaller --noconfirm --onefile --windowed --name B-Reader --icon assets/reader.ico --add-data 'assets;assets' --collect-all tkinterdnd2 --collect-all pypdfium2_raw --add-binary "$Unrar;." reader.py
     if ($LASTEXITCODE) { throw 'Fallo al compilar B-Reader.' }
 } finally {
     Pop-Location

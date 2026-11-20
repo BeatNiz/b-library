@@ -1,6 +1,6 @@
 # B-Reader
 
-Lector de PDF y cómics CBR/CBZ para Windows. Abre el ejecutable y arrastra un libro a la ventana, o pulsa **Abrir…**. El menú **Recientes** recupera las últimas diez lecturas. Cada archivo conserva su página al volver a abrirlo desde la misma ubicación.
+Lector de PDF y cómics CBR/CBZ para Windows. Abre el ejecutable y arrastra un libro a la ventana, o pulsa **Abrir…**. La biblioteca muestra las tres últimas lecturas con su página guardada. Durante la lectura, el botón **Biblioteca** vuelve a esa vista. El menú **Recientes** recupera las últimas diez lecturas. Cada archivo conserva su página al volver a abrirlo desde la misma ubicación.
 
 ## Controles
 
@@ -13,6 +13,8 @@ Lector de PDF y cómics CBR/CBZ para Windows. Abre el ejecutable y arrastra un l
 | Ampliar o reducir | + / − o Ctrl+rueda |
 | Leer viñetas a todo lo ancho | Ajustar al ancho |
 | Entrar o salir de pantalla completa | F11 (Esc para salir) |
+
+El indicador ámbar muestra el avance por el libro. F11 oculta la cabecera para dejar más espacio a la página. Una caché de hasta ocho vistas y 64 MiB por libro agiliza el regreso a páginas ya renderizadas.
 
 El zoom se aplica sobre el ajuste elegido. En los cómics se ordenan las imágenes por nombre y número para que la página 2 aparezca antes que la 10. Admite JPEG, PNG, WebP, BMP, TIFF y GIF. El historial se guarda en `%LOCALAPPDATA%\B-Reader`.
 

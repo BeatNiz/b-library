@@ -6,15 +6,18 @@ from contextlib import suppress
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
-from PIL import ImageTk
+from PIL import Image, ImageTk
 from tkinterdnd2 import DND_FILES, TkinterDnD
 
 from books import Book
 
-PANEL = "#242927"
-PAPER = "#171b19"
-INK = "#f4f3ed"
-MINT = "#abe5bb"
+PANEL = "#27232d"
+PAPER = "#19171e"
+INK = "#fcf5e9"
+AMBER = "#ffc868"
+MUTED = "#c6bac9"
+SURFACE = "#39333f"
+ASSETS = Path(__file__).resolve().parent / "assets"
 
 
 class Reader(TkinterDnD.Tk):
@@ -34,18 +37,28 @@ class Reader(TkinterDnD.Tk):
         data.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(data / "lecturas.sqlite3")
         self.db.execute("CREATE TABLE IF NOT EXISTS recent(path TEXT PRIMARY KEY, page INTEGER, used INTEGER)")
-        top = tk.Frame(self, bg=PANEL, padx=16, pady=10)
+        self.iconbitmap(str(ASSETS / "reader.ico"))
+        with Image.open(ASSETS / "mark.png") as mark:
+            self.mark = ImageTk.PhotoImage(mark.resize((34, 34), Image.Resampling.LANCZOS))
+        with Image.open(ASSETS / "leaves.png") as leaves:
+            self.art = ImageTk.PhotoImage(leaves.resize((240, 162), Image.Resampling.LANCZOS))
+        top = self.top = tk.Frame(self, bg=PANEL, padx=16, pady=10)
         top.pack(fill="x")
+        tk.Label(top, image=self.mark, bg=PANEL).pack(side="left", padx=(0, 8))
         self.label(top, "B-Reader", 15).pack(side="left", padx=(0, 20))
-        self.button(top, "Abrir…", self.pick, True)
+        self.open_button = self.button(top, "Abrir…", self.pick, True)
         recent = tk.Menubutton(top, text="Recientes ▾", bg=PANEL, fg=INK,
-                               activebackground=PANEL, activeforeground=MINT)
+                               activebackground=PANEL, activeforeground=AMBER)
         recent.pack(side="left", padx=6)
         self.menu = tk.Menu(recent, tearoff=False, postcommand=self.populate_recent)
         recent.configure(menu=self.menu)
-        self.button(top, "Pantalla completa", self.fullscreen, side="right")
-        bottom = tk.Frame(self, bg=PANEL, padx=12, pady=8)
+        self.focus_button = self.button(top, "Pantalla completa", self.fullscreen, side="right")
+        self.home_button = self.button(top, "Biblioteca", self.show_home, side="right")
+        bottom = self.bottom = tk.Frame(self, bg=PANEL, padx=12, pady=8)
         bottom.pack(side="bottom", fill="x")
+        self.progress = tk.Canvas(bottom, bg=SURFACE, height=2, highlightthickness=0)
+        self.progress.pack(side="bottom", fill="x", pady=(5, 0))
+        self.progress.bind("<Configure>", lambda _: self.update_progress())
         self.prev = self.button(bottom, "‹ Anterior", lambda: self.go(self.index - 1))
         self.page_text = tk.StringVar(value="—")
         self.page_button = self.button(bottom, "", self.jump)
@@ -56,10 +69,16 @@ class Reader(TkinterDnD.Tk):
         self.percent = self.label(bottom, "100 %")
         self.percent.pack(side="right", padx=5)
         self.button(bottom, "−", lambda: self.magnify(0.8), side="right")
-        body = tk.Frame(self, bg=PAPER)
+        body = self.body = tk.Frame(self, bg=PAPER)
         body.pack(expand=True, fill="both")
         body.rowconfigure(0, weight=1)
         body.columnconfigure(0, weight=1)
+        style = ttk.Style(self)
+        style.theme_use("clam")
+        style.configure("TScrollbar", background=SURFACE, troughcolor=PAPER,
+                        bordercolor=PAPER, lightcolor=SURFACE, darkcolor=SURFACE,
+                        arrowcolor=MUTED, arrowsize=12)
+        style.map("TScrollbar", background=[("active", "#594d62")])
         self.canvas = tk.Canvas(body, bg=PAPER, highlightthickness=0)
         self.canvas.grid(row=0, column=0, sticky="nsew")
         for orient, row, col, sticky in [("vertical", 0, 1, "ns"), ("horizontal", 1, 0, "ew")]:
@@ -67,13 +86,22 @@ class Reader(TkinterDnD.Tk):
             bar = ttk.Scrollbar(body, orient=orient, command=self.canvas.yview if vertical else self.canvas.xview)
             bar.grid(row=row, column=col, sticky=sticky)
             self.canvas.configure(**{("yscrollcommand" if vertical else "xscrollcommand"): bar.set})
-        self.welcome = tk.Frame(self.canvas, bg=PAPER)
-        tk.Label(self.welcome, text="¿Qué vas a leer?", font=("Segoe UI", 26, "bold"),
-                 bg=PAPER, fg=INK).pack()
-        tk.Label(self.welcome, text="Arrastra un PDF, CBR o CBZ a esta ventana",
-                 bg=PAPER, fg="#c2cbc4").pack(pady=(8, 20))
-        self.button(self.welcome, "Elegir archivo…", self.pick, True, side="top")
-        self.welcome.place(relx=.5, rely=.5, anchor="center")
+        self.welcome = tk.Frame(self, bg=PAPER)
+        self.shelf = tk.Frame(self.welcome, bg=PAPER)
+        self.shelf.place(relx=.5, rely=.5, relwidth=.86, anchor="center")
+        hero = tk.Frame(self.shelf, bg=PANEL)
+        hero.pack(fill="x")
+        tk.Label(hero, image=self.art, bg="#42344f", bd=0).pack(side="right")
+        intro = tk.Frame(hero, bg=PANEL)
+        intro.pack(side="left", padx=24)
+        tk.Label(intro, text="Biblioteca", font=("Georgia", 27), fg=INK,
+                 bg=PANEL).pack(anchor="w")
+        tk.Label(intro, text="Arrastra aquí un PDF, CBR o CBZ.",
+                 fg=MUTED, bg=PANEL).pack(anchor="w", pady=(4, 12))
+        self.button(intro, "Abrir archivo…", self.pick, True)
+        self.recent_list = tk.Frame(self.shelf, bg=PAPER)
+        self.recent_list.pack(fill="x", pady=(16, 0))
+        self.show_home()
         self.drop_target_register(DND_FILES)
         self.dnd_bind("<<Drop>>", self.drop)
         keys = {"<Control-o>": self.pick, "<Right>": lambda: self.go(self.index + 1),
@@ -81,7 +109,7 @@ class Reader(TkinterDnD.Tk):
                 "<Prior>": lambda: self.go(self.index - 1), "<Home>": lambda: self.go(0),
                 "<End>": lambda: self.go(self.book.count - 1) if self.book else None,
                 "<Control-g>": self.jump, "<F11>": self.fullscreen,
-                "<Escape>": lambda: self.attributes("-fullscreen", False)}
+                "<Escape>": lambda: self.set_fullscreen(False)}
         for key, action in keys.items():
             self.bind(key, lambda event, fn=action: fn())
         self.canvas.bind("<Configure>", lambda e: self.schedule())
@@ -89,13 +117,43 @@ class Reader(TkinterDnD.Tk):
         self.protocol("WM_DELETE_WINDOW", self.quit_reader)
         self.navigation()
 
+    def show_home(self):
+        if self.book:
+            self.book.close()
+            self.book = None
+        self.canvas.delete("all")
+        self.photo = None
+        self.body.pack_forget()
+        self.bottom.pack_forget()
+        self.open_button.pack_forget()
+        self.focus_button.pack_forget()
+        self.home_button.pack_forget()
+        self.title("Biblioteca · B-Reader")
+        self.welcome.pack(fill="both", expand=True)
+        for child in self.recent_list.winfo_children():
+            child.destroy()
+        rows = self.db.execute("SELECT path, page FROM recent ORDER BY used DESC, rowid DESC LIMIT 3")
+        for i, (path, page) in enumerate(rows):
+            if i == 0:
+                tk.Label(self.recent_list, text="Continuar leyendo", font=("Segoe UI", 12, "bold"),
+                         bg=PAPER, fg=INK).pack(anchor="w", pady=(0, 6))
+            row = tk.Frame(self.recent_list, bg=PANEL)
+            row.pack(fill="x", pady=1)
+            tk.Label(row, text=Path(path).suffix[1:].upper(), width=5, bg=PANEL,
+                     fg=AMBER, font=("Segoe UI", 9, "bold")).pack(side="left", padx=8)
+            tk.Label(row, text=f"Pág. {page + 1}", fg=MUTED, bg=PANEL).pack(side="right", padx=12)
+            tk.Button(row, text=Path(path).name, command=lambda p=path: self.open_book(p),
+                      anchor="w", bd=0, relief="flat", bg=PANEL, fg=INK,
+                      activebackground=SURFACE, activeforeground=INK, pady=5,
+                      cursor="hand2").pack(side="left", fill="x", expand=True)
+
     def label(self, parent, text, size=10):
         return tk.Label(parent, text=text, font=("Segoe UI", size), bg=PANEL, fg=INK)
 
     def button(self, parent, text, command, accent=False, side="left"):
         button = tk.Button(parent, text=text, command=command, relief="flat", bd=0,
-                           bg=MINT if accent else "#343b37", fg=PAPER if accent else INK,
-                           activebackground="#c1e7ca", padx=10, pady=5, cursor="hand2")
+                           bg=AMBER if accent else SURFACE, fg=PAPER if accent else INK,
+                           activebackground="#e6ae55" if accent else "#54485b", activeforeground=PAPER if accent else INK, padx=10, pady=5, cursor="hand2")
         button.pack(side=side, padx=2)
         return button
 
@@ -130,11 +188,23 @@ class Reader(TkinterDnD.Tk):
         self.book = book
         row = self.db.execute("SELECT page FROM recent WHERE path=?", (str(book.path),)).fetchone()
         self.index = min(max(0, row[0]), book.count - 1) if row else 0
-        self.welcome.place_forget()
+        self.welcome.pack_forget()
+        self.open_button.pack(side="left", padx=2)
+        self.focus_button.pack(side="right", padx=2)
+        self.home_button.pack(side="right", padx=2)
+        self.bottom.pack(side="bottom", fill="x")
+        self.body.pack(expand=True, fill="both")
         self.title(f"{book.path.name} · B-Reader")
         self.go(self.index)
 
+    def update_progress(self):
+        self.progress.delete("all")
+        if self.book:
+            end = self.progress.winfo_width() * (self.index + 1) / self.book.count
+            self.progress.create_rectangle(0, 0, end, 2, fill=AMBER, outline="")
+
     def navigation(self):
+        self.update_progress()
         count = self.book.count if self.book else 0
         self.page_text.set(f"{self.index + 1} / {count}" if count else "—")
         self.prev.configure(state="normal" if self.index > 0 else "disabled")
@@ -180,12 +250,23 @@ class Reader(TkinterDnD.Tk):
             self.canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
 
     def fullscreen(self):
-        self.attributes("-fullscreen", not self.attributes("-fullscreen"))
+        if self.book:
+            self.set_fullscreen(not self.attributes("-fullscreen"))
+
+    def set_fullscreen(self, active):
+        self.attributes("-fullscreen", active)
+        if active:
+            self.top.pack_forget()
+        elif not self.top.winfo_manager():
+            self.top.pack(side="top", fill="x", before=self.bottom if self.book else self.welcome)
 
     def schedule(self):
         if self.pending:
             self.after_cancel(self.pending)
-        self.pending = self.after(65, self.draw)
+        if self.book:
+            self.pending = self.after(20, self.draw)
+        else:
+            self.pending = None
 
     def draw(self):
         self.pending = None
