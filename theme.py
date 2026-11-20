@@ -1,17 +1,46 @@
 """Astro Skull palette, surfaces and Windows window chrome."""
 
 import ctypes
+import re
 import sys
 from pathlib import Path
 from functools import lru_cache
 from xml.etree import ElementTree
 
+import floyd_theme
+
 from PySide6.QtCore import Qt, QEvent, QObject, QSize
 from PySide6.QtGui import QColor, QIcon, QPalette, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtSvgWidgets import QSvgWidget
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 ASSETS = Path(__file__).resolve().parent / "assets"
+
+
+def is_floyd():
+    app = QApplication.instance()
+    return bool(app and app.property("pinkFloydEdition"))
+
+
+def theme_color(color):
+    return floyd_theme.color(color) if is_floyd() else color
+
+
+def cover_art():
+    return ASSETS / ("pink-floyd/prism.webp" if is_floyd() else "astro-skull.webp")
+
+
+def brand_wordmark():
+    path = ASSETS / ("pink-floyd/wordmark.svg" if is_floyd() else "wordmark.svg")
+    mark = QSvgWidget(str(path))
+    if not mark.renderer().isValid():
+        fallback = QLabel("B-Library")
+        fallback.setObjectName("brand")
+        return fallback
+    mark.setFixedSize(mark.renderer().defaultSize())
+    mark.setAccessibleName("B-Library")
+    return mark
 
 
 # One 24-unit outline per action. Render the same silhouette for every interaction state.
@@ -36,6 +65,7 @@ def glyph(name, tone="idle"):
         "disabled": "#858c97",
         "ink": "#241c19",
     }
+    colors[tone] = theme_color(colors[tone])
     fill = colors[tone] if name == "favorite" and tone == "gold" else "none"
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{outlines()[name]}" fill="{fill}" stroke="{colors[tone]}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
     pm = QPixmap(80, 80)
@@ -167,13 +197,16 @@ class WindowChrome(QObject):
             and obj.windowType() in (Qt.Window, Qt.Dialog, Qt.Sheet)
         ):
             hwnd = ctypes.c_void_p(int(obj.winId()))
-            for attribute, value in ((20, 1), (35, 0x1C1510), (36, 0xB4D9E7)):
+            background, foreground = (0x000000, 0xEEEEEE) if is_floyd() else (0x1C1510, 0xB4D9E7)
+            for attribute, value in ((20, 1), (35, background), (36, foreground)):
                 color = ctypes.c_uint(value)
                 ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(color), 4)
         return False
 
 
-def apply_theme(app: QApplication):
+def apply_theme(app: QApplication, pink_floyd=False):
+    app.setProperty("pinkFloydEdition", pink_floyd)
+    glyph.cache_clear()
     app.setStyle("Fusion")
     palette = QPalette()
     for role, color in (
@@ -187,9 +220,13 @@ def apply_theme(app: QApplication):
         ("Highlight", "#504031"),
         ("HighlightedText", "#fff3d6"),
     ):
-        palette.setColor(getattr(QPalette.ColorRole, role), QColor(color))
+        palette.setColor(getattr(QPalette.ColorRole, role), QColor(theme_color(color)))
     app.setPalette(palette)
-    app.setStyleSheet(STYLE)
-    app.setWindowIcon(QIcon(str(ASSETS / "reader.ico")))
+    style = STYLE
+    if pink_floyd:
+        style = re.sub(r"#[0-9a-fA-F]{6}\b", lambda m: theme_color(m[0]), style)
+        style += floyd_theme.STYLE.replace("@grooves@", (ASSETS / "pink-floyd/grooves.svg").as_posix())
+    app.setStyleSheet(style)
+    app.setWindowIcon(QIcon(str(ASSETS / ("pink-floyd/prism.ico" if pink_floyd else "reader.ico"))))
     app.chrome = WindowChrome(app)
     app.installEventFilter(app.chrome)

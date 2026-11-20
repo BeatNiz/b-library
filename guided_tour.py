@@ -8,6 +8,8 @@ from PySide6.QtWidgets import (
     QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
 
+from theme import theme_color
+
 SEEN_KEY = "tutorial/presentado"
 
 
@@ -23,8 +25,13 @@ def tour_steps(reader):
     collection = reader.collection
     return [
         (collection, reader.collection_header.import_button, "Añade tu primer título", "Usa Importar archivos para añadir PDF, CBR o CBZ. Con Importar carpeta puedes incorporar una serie completa con sus subcarpetas."),
-        (collection, collection.new_shelf, "Organiza tu colección", "Crea una carpeta aquí. Después selecciona títulos y elige Agrupar en… con el botón derecho para reunirlos en ella."),
+        (collection, collection.new_shelf, "Organiza tu colección", "Crea carpetas para ordenar tu colección por serie, autor o género. Puedes reunir en ellas títulos guardados en distintos lugares del disco."),
         (collection, collection.stack, "Abre y marca tus lecturas", "Haz doble clic en una portada para leer. La estrella la guarda en Favoritos y el icono de libro la marca como leída. Dentro del lector encontrarás doble página, modo manga y marcadores."),
+        (collection, collection.multi_select, "Selecciona varios títulos", "En Mi colección o Favoritos, pulsa Seleccionar y haz clic en cada título. Otro clic lo quita de la selección. Pulsa Listo cuando termines."),
+        (collection, collection.select_all, "Selecciona los resultados del filtro", "Puedes filtrar primero por título, formato o estado. Seleccionar todo incluye todos los resultados, también los que están fuera de la pantalla. Quitar selección desmarca el grupo."),
+        (collection, collection.batch_mark, "Marca el grupo", "Con uno o más títulos seleccionados, abre Marcar como… para añadir o quitar favoritos, o cambiar su estado de lectura. Sin empezar devuelve cada título a la primera página."),
+        (collection, collection.batch_manage, "Agrupa o mueve los archivos", "En Gestionar selección, Agrupar en… reúne los accesos en una carpeta de la biblioteca. Mover en el dispositivo… traslada los archivos a una carpeta de Windows. Revisa las rutas antes de confirmar."),
+        (collection, collection.batch_manage, "Retira accesos o envía archivos a la Papelera", "Dejar de gestionar… quita los accesos de la colección y conserva los originales. Borrar del dispositivo… envía los archivos seleccionados a la Papelera de reciclaje. Ambas opciones piden confirmación."),
         (reader.favorites, reader.favorites.title_query, "Encuentra tus favoritos", "Los títulos que marques con la estrella aparecen en Favoritos. Busca por nombre o usa los filtros de formato y estado."),
         (reader.library, reader.search.query, "Vuelve a una escena", "Busca un marcador por nombre o filtra por etiqueta. Un clic abre esa página. Más abajo, Vistos te permite retomar una lectura reciente."),
         (reader.ht, reader.ht_tab, "Traduce una página", "En HT puedes limpiar el texto de los globos y escribir la traducción con la fuente que elijas."),
@@ -92,6 +99,10 @@ class GuidedTour(QWidget):
         tab, self.anchor, title, body = self.steps[index]
         if tab is not None:
             self.reader.tabs.setCurrentWidget(tab)
+        collection = self.reader.collection
+        collection.preview_selection_tools(
+            self.anchor in (collection.select_all, collection.batch_mark, collection.batch_manage)
+        )
         self.counter.setText(f"Tutorial  ·  {index + 1} de {len(self.steps)}")
         self.title.setText(title)
         self.description.setText(body)
@@ -109,6 +120,7 @@ class GuidedTour(QWidget):
 
     def finish(self):
         QApplication.instance().removeEventFilter(self)
+        self.reader.collection.preview_selection_tools(False)
         self.reader.tabs.setCurrentWidget(self.original_tab)
         self.hide()
         if self.original_focus is not None and isValid(self.original_focus) and self.original_focus.isVisible():
@@ -152,7 +164,7 @@ class GuidedTour(QWidget):
         hole = QPainterPath()
         hole.addRoundedRect(QRectF(self.highlight), 7, 7)
         painter.fillPath(shade.subtracted(hole), QColor(5, 9, 16, 179))
-        painter.setPen(QPen(QColor("#ffbe81"), 2))
+        painter.setPen(QPen(QColor(theme_color("#ffbe81")), 2))
         painter.drawPath(hole)
 
     def mouseReleaseEvent(self, event):

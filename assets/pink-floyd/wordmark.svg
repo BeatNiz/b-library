@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="146" height="31" viewBox="0 0 146 31">
+  <title>B-Library</title>
+  <!-- Continuous optical strokes. The hyphen is a beam splitting into a spectrum. -->
+  <g fill="none" stroke="#ededed" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3 24V3h9c8.7 0 8.7 10.2 0 10.2H7m5 0c9.8 0 10.1 10.8.5 10.8H7"/>
+    <path d="M23.5 14.6h5.8" stroke-width="1.7"/>
+    <path d="M45 3v21h14"/>
+    <path d="M64 11v13"/>
+    <path d="M71 3v14.7a6.5 6.5 0 1 0 2.9-5.5"/>
+    <path d="M89 24V11m0 5.9c.8-4.3 3.6-6.1 7.3-6.1"/>
+    <path d="M113 24v-6.4a6.6 6.6 0 1 0-2.9 5.4"/>
+    <path d="M119 24V11m0 5.9c.8-4.3 3.6-6.1 7.3-6.1"/>
+    <path d="M129 11l6.5 12.4M142 11l-7.7 15.3q-1.5 3-5.2 3"/>
+  </g>
+  <circle cx="64" cy="5.5" r="1.45" fill="#fafafa"/>
+  <g stroke-width="1.05" fill="none">
+    <path stroke="#e69a88" d="M29 14.4l10-2.2"/>
+    <path stroke="#dbcc85" d="M29 14.6l10-.6"/>
+    <path stroke="#85c5bd" d="M29 14.7l10 .8"/>
+    <path stroke="#a99ac8" d="M29 14.8l10 2.2"/>
+  </g>
+</svg>

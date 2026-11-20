@@ -66,6 +66,29 @@ class CentralizationTests(unittest.TestCase):
                 self.db.execute(f"SELECT * FROM {table}").fetchone(), (str(moved[first]), *expected)
             )
 
+    def test_move_only_selected_files_to_windows_folder(self):
+        first = self.add_book("chapter", self.shelf)
+        second = self.add_book("extra", "")
+        other = self.add_book("unselected", self.shelf)
+        paths = [str(first), str(second)]
+        self.catalog.set_favorite([first], True)
+        with self.db:
+            self.db.execute("INSERT INTO bookmarks VALUES(?, 1, 'Viñeta', '')", (str(first),))
+        (self.destination / "comic.cbz").write_bytes(b"keep")
+        plan = self.catalog.plan("", self.destination, paths=paths)
+        self.assertEqual(plan[0], [self.destination])
+        self.catalog.centralize("", self.destination, plan, lambda *_: None, paths=paths)
+        moved = dict(plan[1])
+        self.assertEqual(set(moved), {first, second})
+        self.assertTrue(all(p.parent == self.destination for p in moved.values()))
+        self.assertEqual((self.destination / "comic.cbz").read_bytes(), b"keep")
+        self.assertTrue(other.is_file())
+        self.assertEqual(dict(self.catalog.files())[str(moved[first])], self.shelf)
+        self.assertEqual(self.catalog.favorites(), [str(moved[first])])
+        self.assertEqual(self.db.execute("SELECT path FROM bookmarks").fetchone(), (str(moved[first]),))
+        with self.assertRaises(ValueError):
+            self.catalog.plan("", self.destination, paths=paths)
+
     def test_lists_history_and_progress_after_move_and_removal(self):
         source = self.add_book("original", self.shelf)
         self.catalog.set_favorite([source], True)

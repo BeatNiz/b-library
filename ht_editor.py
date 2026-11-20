@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (
 
 from books import Book
 from lettering import composite, draw_layer, export_cbz, page_image, read_project, write_project
-from theme import ASSETS, glyph
+from theme import ASSETS, cover_art, glyph
 
 DEFAULT_FONTS = (
     "Comic Neue",
@@ -68,7 +68,7 @@ def load_studio_fonts():
 class StudioIllustration(QWidget):
     def __init__(self):
         super().__init__()
-        self.art = QPixmap(str(ASSETS / "astro-skull.webp"))
+        self.art = QPixmap(str(cover_art()))
         self.setMinimumSize(160, 90)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 

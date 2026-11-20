@@ -6,6 +6,8 @@ from PySide6.QtCore import (
     QEvent,
     QFile,
     QModelIndex,
+    QItemSelection,
+    QItemSelectionModel,
     QPersistentModelIndex,
     QPointF,
     QRectF,
@@ -69,7 +71,7 @@ from PySide6.QtWidgets import (
     QToolTip,
 )
 
-from theme import ButtonGlyph, glyph
+from theme import is_floyd, theme_color, ButtonGlyph, glyph
 from books import Book
 from bibliography_dialog import BibliographyDialog
 from folder_settings import includes_contents
@@ -182,6 +184,10 @@ class CoverDelegate(QStyledItemDelegate):
         point = event.pos() if kind == QEvent.ToolTip else event.position().toPoint()
         index = self.view.indexAt(point)
         control = None
+        if self.view.selectionMode() == QAbstractItemView.MultiSelection:
+            return False
+        if kind != QEvent.ToolTip and event.modifiers() & (Qt.ControlModifier | Qt.ShiftModifier):
+            return False
         if index.isValid() and index.column() == 0:
             rect = self.view.visualRect(index)
             if self.star_rect(rect).contains(point):
@@ -321,8 +327,8 @@ class CoverDelegate(QStyledItemDelegate):
         hovered = bool(option.state & QStyle.State_MouseOver)
         focused = bool(option.state & QStyle.State_HasFocus)
         border = "#ffca91" if selected or focused else "#939caa" if hovered else "#36404b"
-        painter.setPen(QPen(QColor(border), 2 if selected or focused else 1))
-        painter.setBrush(QColor("#332c29" if selected else "#28303a" if hovered else "#202731"))
+        painter.setPen(QPen(QColor(theme_color(border)), 2 if selected or focused else 1))
+        painter.setBrush(QColor(theme_color("#332c29" if selected else "#28303a" if hovered else "#202731")))
         painter.drawRoundedRect(card, 8, 8)
         fm = option.fontMetrics
         text_height = fm.height()
@@ -331,7 +337,7 @@ class CoverDelegate(QStyledItemDelegate):
         if side_by_side:
             well = QRect(card.left() + 5, card.top() + 5, card.width() // 3, card.height() - 10)
         painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor("#10151c"))
+        painter.setBrush(QColor(theme_color("#10151c")))
         painter.drawRoundedRect(well, 5, 5)
         icon = index.data(Qt.DecorationRole)
         if index.data(COVER_READY):
@@ -340,11 +346,15 @@ class CoverDelegate(QStyledItemDelegate):
             rect = QRect(0, 0, 36, 36)
             rect.moveCenter(well.center())
             glyph("book").paint(painter, rect)
-        if selected:
+        if selected or self.view.selectionMode() == QAbstractItemView.MultiSelection:
             badge = QRect(well.left() + 3, well.top() + 3, 18, 18)
-            painter.setBrush(QColor("#efb278"))
+            painter.save()
+            painter.setPen(QPen(QColor(theme_color("#e1d4be")), 1))
+            painter.setBrush(QColor(theme_color("#efb278" if selected else "#10151c")))
             painter.drawEllipse(badge)
-            glyph("check", "ink").paint(painter, badge.adjusted(2, 2, -2, -2))
+            if selected:
+                glyph("check", "ink").paint(painter, badge.adjusted(2, 2, -2, -2))
+            painter.restore()
 
         self.paint_controls(painter, option.rect, index)
         text_box = card.adjusted(9, 0, -9, 0)
@@ -355,7 +365,7 @@ class CoverDelegate(QStyledItemDelegate):
             text_box.setTop(well.bottom() + 4)
         title = index.data()
         painter.setFont(option.font)
-        painter.setPen(QColor("#fff1dc"))
+        painter.setPen(QColor(theme_color("#fff1dc")))
         wrap = QTextOption()
         wrap.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
         layout = QTextLayout(title, option.font)
@@ -382,7 +392,7 @@ class CoverDelegate(QStyledItemDelegate):
         small = QFont(option.font)
         small.setPointSizeF(max(8, small.pointSizeF() - 1))
         painter.setFont(small)
-        painter.setPen(QColor("#e4b78d" if page is not None else "#b3c0ce"))
+        painter.setPen(QColor(theme_color("#e4b78d" if page is not None else "#b3c0ce")))
         meta_rect = QRect(
             text_box.left(), card.bottom() - 2 * text_height - 4, text_box.width(), text_height
         )
@@ -402,9 +412,10 @@ class CoverDelegate(QStyledItemDelegate):
 class MoveJob(QThread):
     progress = Signal(int, str)
 
-    def __init__(self, dbpath, shelf, destination, plan, parent):
+    def __init__(self, dbpath, shelf, destination, plan, parent, *, paths=None):
         super().__init__(parent)
         self.args = shelf, destination, plan
+        self.paths = paths
         self.dbpath = dbpath
         self.error = ""
         self.count = 0
@@ -418,7 +429,7 @@ class MoveJob(QThread):
     def run(self):
         db = sqlite3.connect(self.dbpath)
         try:
-            Catalog(db).centralize(*self.args, self.report)
+            Catalog(db).centralize(*self.args, self.report, paths=self.paths)
         except (OSError, ValueError, sqlite3.Error) as exc:
             self.error = str(exc)
         finally:
@@ -437,6 +448,7 @@ class Collection(QWidget):
         self.catalog = catalog
         self.job = None
         self.favorites = favorites
+        self._batch_preview = False
         self.group = ""
         self.shelf_nodes = {}
         self.view_key = "favorites/view" if favorites else "catalog/view"
@@ -559,9 +571,7 @@ class Collection(QWidget):
             widget.customContextMenuRequested.connect(
                 lambda point, view=widget: self.file_menu(view, point)
             )
-            widget.activated.connect(
-                lambda idx: self.opened.emit(self.model.item(idx.row(), 0).data())
-            )
+            widget.activated.connect(self.activate_file)
             self.stack.addWidget(widget)
         header = self.details.header()
         header.setStretchLastSection(False)
@@ -576,11 +586,42 @@ class Collection(QWidget):
         self.empty = QLabel()
         self.empty.setAlignment(Qt.AlignCenter)
         self.empty.setWordWrap(True)
-        self.empty.setObjectName("caption")
+        self.empty.setObjectName("emptySleeve" if is_floyd() else "caption")
         self.stack.addWidget(self.empty)
         self.status = QLabel()
         self.status.setObjectName("caption")
-        content.addWidget(self.status)
+        footer = QHBoxLayout()
+        footer.addWidget(self.status, 1)
+        self.multi_select = QPushButton("Seleccionar")
+        self.multi_select.setCheckable(True)
+        self.multi_select.setToolTip("Seleccionar varios títulos con un clic en cada uno")
+        self.multi_select.toggled.connect(self.set_multi_select)
+        footer.addWidget(self.multi_select)
+        self.select_all = QPushButton("Seleccionar todo")
+        self.select_all.clicked.connect(self.toggle_select_all)
+        footer.addWidget(self.select_all)
+        self.batch_mark = QPushButton("Marcar como…")
+        marks = QMenu(self.batch_mark)
+        marks.addAction(glyph("favorite"), "Añadir a Favoritos", lambda: self.apply_marks(favorite=True))
+        marks.addAction("Quitar de Favoritos", lambda: self.apply_marks(favorite=False))
+        marks.addSeparator()
+        for state, title in enumerate(("Sin empezar (reiniciar página)", "En lectura", "Leído / terminado")):
+            marks.addAction(title, lambda checked=False, value=state: self.apply_marks(state=value))
+        self.batch_mark.setMenu(marks)
+        self.batch_manage = QPushButton("Gestionar selección")
+        management = QMenu(self.batch_manage)
+        management.aboutToShow.connect(self.prepare_batch_management)
+        self.batch_manage.setMenu(management)
+        self.batch_tools = QWidget()
+        tools = QHBoxLayout(self.batch_tools)
+        tools.setContentsMargins(0, 0, 0, 0)
+        tools.addStretch()
+        tools.addWidget(self.batch_mark)
+        tools.addWidget(self.batch_manage)
+        content.addLayout(footer)
+        content.addWidget(self.batch_tools)
+        for view in (self.icons, self.details):
+            view.selectionModel().selectionChanged.connect(self.update_selection_bar)
         self.timer = QTimer(self, singleShot=True)
         self.timer.timeout.connect(self.load_cover)
         self.icons.verticalScrollBar().valueChanged.connect(lambda: self.timer.start(80))
@@ -815,7 +856,6 @@ class Collection(QWidget):
                 )
             )
         )
-        self.status.setText(f"{len(rows)} {'título' if len(rows)==1 else 'títulos'}")
         self.apply_view()
 
     def choose_columns(self):
@@ -871,10 +911,12 @@ class Collection(QWidget):
         )
 
     def set_view(self, *_):
+        paths = self.selected()
         if self.view.currentIndex() == 1 and not self.details_loaded:
             self.reload_files()
         else:
             self.apply_view()
+        self.restore_selection(paths)
 
     def apply_view(self):
         index = self.view.currentIndex()
@@ -892,6 +934,7 @@ class Collection(QWidget):
         self.icons.setIconSize(QSize(20, 20))
         self.icons.preferred_grid = CARD_SIZES[index - 2] if index >= 2 else QSize()
         self.icons.fit_grid()
+        self.update_selection_bar()
         self.timer.start(20)
 
     def load_cover(self):
@@ -940,15 +983,87 @@ class Collection(QWidget):
         super().showEvent(event)
         self.timer.start(50)
 
-    def selected(self):
+    def activate_file(self, index):
+        if not self.multi_select.isChecked():
+            self.opened.emit(self.model.item(index.row(), 0).data())
+
+    def selected_rows(self):
         view = self.stack.currentWidget()
         if view not in (self.icons, self.details):
-            return []
-        sm = view.selectionModel()
-        return [
-            self.model.item(row).data()
-            for row in sorted({idx.row() for idx in sm.selectedIndexes()})
-        ]
+            return set()
+        return {row for span in view.selectionModel().selection()
+                for row in range(span.top(), span.bottom() + 1)}
+
+    def selected(self):
+        return [self.model.item(row).data() for row in sorted(self.selected_rows())]
+
+    def restore_selection(self, paths):
+        view = self.stack.currentWidget()
+        if view not in (self.icons, self.details):
+            return
+        wanted = set(paths)
+        selection = QItemSelection()
+        if wanted:
+            first = None
+            for row in range(self.model.rowCount() + 1):
+                included = row < self.model.rowCount() and self.model.item(row).data() in wanted
+                if included and first is None:
+                    first = row
+                elif not included and first is not None:
+                    selection.select(self.model.index(first, 0), self.model.index(row - 1, 0))
+                    first = None
+        view.selectionModel().select(selection, QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
+
+    def set_multi_select(self, enabled):
+        mode = QAbstractItemView.MultiSelection if enabled else QAbstractItemView.ExtendedSelection
+        for view in (self.icons, self.details):
+            view.setSelectionMode(mode)
+            view.viewport().unsetCursor()
+            if not enabled:
+                view.clearSelection()
+        self.multi_select.setText("Listo" if enabled else "Seleccionar")
+        self.multi_select.setToolTip("Salir de la selección múltiple" if enabled else "Seleccionar varios títulos con un clic en cada uno")
+        self.update_selection_bar()
+
+    def toggle_select_all(self):
+        view = self.stack.currentWidget()
+        if view in (self.icons, self.details):
+            if len(self.selected_rows()) == self.model.rowCount():
+                view.clearSelection()
+            else:
+                view.selectAll()
+
+    def preview_selection_tools(self, show):
+        if self._batch_preview != show:
+            self._batch_preview = show
+            self.update_selection_bar()
+
+    def update_selection_bar(self):
+        count = len(self.selected_rows())
+        total = self.model.rowCount()
+        active = self.multi_select.isChecked()
+        self.multi_select.setEnabled(active or total > 0)
+        self.select_all.setVisible(active or self._batch_preview)
+        self.select_all.setText("Quitar selección" if count and count == total else "Seleccionar todo")
+        self.select_all.setEnabled(total > 0)
+        self.batch_tools.setVisible(active or count > 1 or self._batch_preview)
+        self.batch_tools.setEnabled(count > 0)
+        if active or count > 1:
+            self.status.setText(f"Selección: {count} de {total}")
+        else:
+            self.status.setText(f"{total} {'título' if total == 1 else 'títulos'}")
+
+    def apply_marks(self, *, favorite=None, state=None):
+        paths = self.selected()
+        if not paths:
+            return
+        if favorite is not None:
+            self.catalog.set_favorite(paths, favorite)
+        else:
+            self.catalog.set_state(paths, state)
+            self.reading_changed.emit()
+        self.reload_files()
+        self.restore_selection(paths)
 
     def file_menu(self, view, point):
         index = view.indexAt(point)
@@ -980,7 +1095,16 @@ class Collection(QWidget):
             status.addAction(label, lambda checked=False, n=idx: self.mark_state(paths, n))
         if len(paths) == 1 and not Path(paths[0]).is_file():
             menu.addAction("Localizar archivo…", lambda: self.locate(paths[0]))
+        self.add_management_actions(menu, paths)
+
+    def prepare_batch_management(self):
+        menu = self.batch_manage.menu()
+        menu.clear()
+        self.add_management_actions(menu, self.selected())
+
+    def add_management_actions(self, menu, paths):
         menu.addAction(glyph("folder"), "Agrupar en…", lambda: self.group_files(paths))
+        menu.addAction(glyph("transfer"), "Mover en el dispositivo…", lambda: self.centralize(paths=paths))
         menu.addAction(glyph("remove"), "Dejar de gestionar…", lambda: self.forget(paths))
         menu.addSeparator()
         menu.addAction(glyph("delete"), "Borrar del dispositivo…", lambda: self.trash_files(paths))
@@ -1044,9 +1168,9 @@ class Collection(QWidget):
     def remove_visible_row(self, index):
         self.model.removeRow(index.row())
         count = self.model.rowCount()
-        self.status.setText(f"{count} {'título' if count == 1 else 'títulos'}")
         if not count:
             self.stack.setCurrentWidget(self.empty)
+        self.update_selection_bar()
 
     def new_folder(self):
         name, ok = QInputDialog.getText(self, "Nueva carpeta virtual", "Nombre de la carpeta")
@@ -1266,24 +1390,30 @@ class Collection(QWidget):
     def raise_error(exc):
         raise exc
 
-    def centralize(self):
-        scope = self.group
-        dest = QFileDialog.getExistingDirectory(
-            self, f"Centralizar {scope or 'toda la biblioteca'} en…"
-        )
+    def centralize(self, *, paths=None):
+        selection = paths is not None
+        scope = "" if selection else self.group
+        if selection and not paths:
+            return
+        title = "Mover archivos en el dispositivo" if selection else f"Centralizar {scope or 'toda la biblioteca'} en…"
+        dest = QFileDialog.getExistingDirectory(self, title)
         if not dest:
             return
         try:
-            plan = self.catalog.plan(scope, dest)
+            plan = self.catalog.plan(scope, dest, paths=paths)
         except (OSError, ValueError) as exc:
-            QMessageBox.warning(self, "No se puede centralizar", str(exc))
+            QMessageBox.warning(self, title, str(exc))
             return
         dirs, moves = plan
+        if selection and not moves:
+            QMessageBox.information(self, title, "Los archivos seleccionados ya están en esa carpeta.")
+            return
         dlg = QDialog(self)
-        dlg.setWindowTitle("Confirmar centralización")
+        dlg.setWindowTitle("Confirmar movimiento" if selection else "Confirmar centralización")
         dlg.resize(740, 430)
         layout = QVBoxLayout(dlg)
-        layout.addWidget(QLabel(f"{scope or 'Toda la biblioteca'} · {len(moves)} archivos a mover"))
+        scope_label = "Selección" if selection else (scope or "Toda la biblioteca")
+        layout.addWidget(QLabel(f"{scope_label} · {len(moves)} archivos a mover"))
         details = QPlainTextEdit()
         details.setReadOnly(True)
         details.setPlainText(
@@ -1305,9 +1435,9 @@ class Collection(QWidget):
         if dlg.exec() != QDialog.Accepted:
             return
         path = self.catalog.db.execute("PRAGMA database_list").fetchone()[2]
-        self.job = MoveJob(path, scope, dest, plan, self)
+        self.job = MoveJob(path, scope, dest, plan, self, paths=paths)
         progress = QProgressDialog("Preparando archivos…", "Detener", 0, max(1, len(moves)), self)
-        progress.setWindowTitle("Centralizar biblioteca")
+        progress.setWindowTitle(title)
         progress.setWindowModality(Qt.ApplicationModal)
         progress.setAutoClose(False)
         progress.setAutoReset(False)
@@ -1327,6 +1457,6 @@ class Collection(QWidget):
         self.changed.emit()
         text = f"Archivos movidos: {count}."
         if error:
-            QMessageBox.warning(self, "Centralización interrumpida", text + "\n" + error)
+            QMessageBox.warning(self, "Movimiento interrumpido", text + "\n" + error)
         else:
-            QMessageBox.information(self, "Centralización completada", text)
+            QMessageBox.information(self, "Movimiento completado", text)

@@ -81,6 +81,138 @@ class LibraryTests(unittest.TestCase):
         self.window = Reader()
         self.addCleanup(self.window.close)
 
+    def test_batch_marks_across_views_filters_and_favorites(self):
+        collection = self.window.collection
+        paths = [self.root / name for name in ("A.pdf", "B.pdf", "C.cbz")]
+        for path in paths:
+            path.touch()
+        self.window.catalog.add(paths)
+        collection.reload()
+        self.window.show()
+        self.app.processEvents()
+        collection.multi_select.click()
+        view = collection.icons
+        for row in (0, 1, 0, 0):
+            idx = collection.model.index(row, 0)
+            view.scrollTo(idx)
+            self.app.processEvents()
+            # Even a click on a star selects the title while in selection mode.
+            target = view.itemDelegateForIndex(idx).star_rect(view.visualRect(idx)).center()
+            QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=target)
+        self.assertEqual(set(collection.selected()), {str(p) for p in paths[:2]})
+        self.assertEqual(self.window.catalog.favorites(), [])
+        for index in (1, 0, 3, 4, 2):
+            collection.view.setCurrentIndex(index)
+            self.assertEqual(len(collection.selected()), 2)
+
+        def mark(panel, label):
+            next(a for a in panel.batch_mark.menu().actions() if a.text() == label).trigger()
+
+        mark(collection, "Añadir a Favoritos")
+        mark(collection, "Leído / terminado")
+        stamps = dict(self.window.db.execute("SELECT path,completed_at FROM library_files"))
+        self.assertTrue(all(stamps[str(path)] for path in paths[:2]))
+        self.assertIsNone(stamps[str(paths[2])])
+        self.assertEqual(set(self.window.catalog.favorites()), set(map(str, paths[:2])))
+        collection.state_filter.setCurrentText("Terminado")
+        collection.select_all.click()
+        self.assertEqual(len(collection.selected()), 2)
+        mark(collection, "En lectura")
+        self.assertEqual(collection.model.rowCount(), 0)
+        self.assertFalse(collection.batch_mark.isEnabled())
+        self.assertFalse(self.window.db.execute(
+            "SELECT 1 FROM library_files WHERE completed_at IS NOT NULL"
+        ).fetchone())
+        fav = self.window.favorites
+        self.window.tabs.setCurrentWidget(fav)
+        fav.multi_select.click()
+        fav.select_all.click()
+        mark(fav, "Quitar de Favoritos")
+        self.assertEqual(fav.selected(), [])
+        self.assertEqual(self.window.catalog.favorites(), [])
+        fav.multi_select.click()
+        self.assertFalse(fav.multi_select.isChecked())
+        self.assertFalse(fav.batch_mark.isVisible())
+
+    def test_bulk_marks_with_keyboard_selection_and_filtered_select_all(self):
+        c = self.window.collection
+        paths = [self.root / name for name in ("A.pdf", "B.cbz", "C.pdf")]
+        for path in paths:
+            path.touch()
+        self.window.catalog.add(paths)
+        c.reload()
+        c.view.setCurrentIndex(1)
+        self.window.show()
+        self.app.processEvents()
+
+        def click(row, modifier=Qt.NoModifier):
+            idx = c.model.index(row, 0)
+            QTest.mouseClick(c.details.viewport(), Qt.LeftButton, modifier,
+                             c.details.visualRect(idx).center())
+
+        click(0)
+        click(2, Qt.ControlModifier)
+        self.assertEqual(set(c.selected()), {str(paths[0]), str(paths[2])})
+        self.assertTrue(c.batch_mark.isVisible())
+        click(0)
+        click(2, Qt.ShiftModifier)
+        self.assertEqual(len(c.selected()), 3)
+        c.format_filter.setCurrentText("PDF")
+        c.multi_select.click()
+        c.select_all.click()
+        self.assertEqual(len(c.selected()), 2)
+        c.select_all.click()
+        self.assertEqual(c.selected(), [])
+        c.select_all.click()
+        next(a for a in c.batch_mark.menu().actions() if a.text() == "Leído / terminado").trigger()
+        self.assertEqual([self.window.catalog.bibliography(p)[1] for p in paths], [2, 0, 2])
+
+    def test_gallery_management_targets_only_selected_files(self):
+        c = self.window.collection
+        paths = [self.root / name for name in ("A.pdf", "B.pdf", "C.cbz")]
+        for path in paths:
+            path.touch()
+        self.window.catalog.add(paths)
+        self.window.catalog.add_shelf("", "Serie")
+        self.window.show()
+        c.reload()
+        c.format_filter.setCurrentText("PDF")
+        c.multi_select.click()
+        c.select_all.click()
+        expected = set(map(str, paths[:2]))
+
+        def manage(label):
+            menu = c.batch_manage.menu()
+            menu.aboutToShow.emit()
+            next(a for a in menu.actions() if a.text() == label).trigger()
+
+        with patch.object(c, "centralize") as move:
+            manage("Mover en el dispositivo…")
+            self.assertEqual(set(move.call_args.kwargs["paths"]), expected)
+        with patch("collection.QInputDialog.getItem", return_value=("/Serie", True)):
+            manage("Agrupar en…")
+        self.assertEqual(c.group, "Serie")
+        self.assertEqual({path for path, shelf in self.window.catalog.files() if shelf == "Serie"}, expected)
+        c.select_all.click()
+
+        def cancel(dialog):
+            self.assertEqual(set(dialog.detailedText().splitlines()), expected)
+            self.assertIn("2 archivos", dialog.text())
+            self.assertEqual(dialog.defaultButton().text(), "Cancelar")
+            dialog.defaultButton().click()
+
+        with patch.object(QMessageBox, "exec", cancel), patch.object(c, "move_to_trash") as trash:
+            manage("Borrar del dispositivo…")
+            trash.assert_not_called()
+            manage("Dejar de gestionar…")
+        self.assertEqual(set(c.selected()), expected)
+        with patch.object(c, "confirm_removal", return_value=True) as confirm:
+            manage("Dejar de gestionar…")
+        self.assertEqual(set(confirm.call_args.args[0]), expected)
+        self.assertEqual(confirm.call_args.kwargs, {"recycle": False})
+        self.assertEqual([path for path, _ in self.window.catalog.files()], [str(paths[2])])
+        self.assertTrue(all(path.exists() for path in paths))
+
     def test_recursive_import_and_independent_favorites(self):
         root = self.root / "Serie"
         deepest = root / "Extras" / "Más"

@@ -14,11 +14,13 @@ Las vistas de portadas muestran el formato y la última página leída. La selec
 
 ## Tutorial guiado
 
-La primera vez que abras esta versión, el tutorial señalará los controles de la biblioteca. Usa **Siguiente** y **Anterior**, las flechas del teclado o pulsa el control resaltado para avanzar. **Omitir** y **Esc** cierran el recorrido. Desde **Ajustes → Ver tutorial guiado** puedes repetirlo. Si tienes un libro abierto, se mostrará el recorrido del lector y conservarás tu página.
+La primera vez que abras el programa, el tutorial señalará los controles de la biblioteca. También muestra cómo seleccionar varios títulos, marcarlos y gestionarlos, incluso con la colección vacía. Puedes recorrer esos pasos sin modificar los archivos ni la selección. Usa **Siguiente** y **Anterior**, las flechas del teclado o pulsa el control resaltado para avanzar. **Omitir** y **Esc** cierran el recorrido. Desde **Ajustes → Ver tutorial guiado** puedes repetirlo. Si tienes un libro abierto, se mostrará el recorrido del lector y conservarás tu página.
 
 ## Organizar y centralizar
 
 **Mi colección** reúne los accesos internos a PDF, CBR y CBZ. Puedes importar archivos o el árbol de una carpeta desde **Importar / Exportar**, crear carpetas y subcarpetas virtuales y usar **Agrupar en…** con varios archivos seleccionados. Un doble clic abre el libro. Las vistas disponibles son lista, detalles e íconos grandes, medianos o pequeños. Haz clic derecho sobre una carátula, una fila o un título de **Vistos** para gestionar ese archivo o la selección completa. **Dejar de gestionar…** retira el acceso y conserva el original. **Borrar del dispositivo…** muestra los archivos seleccionados y solicita confirmación antes de enviarlos a la Papelera de reciclaje de Windows. Si falla el envío de un archivo, su acceso permanece en la colección.
+
+En **Mi colección** y **Favoritos**, pulsa **Seleccionar** y haz clic en los títulos que quieras marcar. Un segundo clic desmarca ese título. **Seleccionar todo** abarca los resultados del filtro actual. En **Marcar como…** puedes añadir o quitar favoritos y establecer el estado de lectura del grupo. **Gestionar selección** permite agrupar esos títulos en una carpeta virtual, mover los archivos originales a una carpeta de Windows, dejar de gestionarlos conservando los originales o enviarlos a la Papelera. La confirmación de retirada o borrado incluye el número de archivos y sus rutas. **Sin empezar** devuelve los títulos seleccionados a la primera página. Pulsa **Listo** para salir. También puedes usar Ctrl+clic o Mayús+clic en la vista normal.
 
 En **Mi colección**, **Todos los archivos** muestra también los libros guardados en subcarpetas. Selecciona una carpeta del árbol para filtrar. Los botones **Importar archivos…** e **Importar carpeta…** permiten incorporar accesos; el segundo recorre el árbol completo y conserva su estructura. Las importaciones repetidas respetan los accesos existentes.
 
@@ -118,6 +120,8 @@ En Windows x64 con Python 3.13 y UnRAR de RARLAB, ejecuta desde esta carpeta con
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
+
+Con el parámetro `-PinkFloyd`, el mismo script genera **dist\B-Library Pink Floyd.exe**, con interfaz negra y un prisma que descompone la luz en la portada y el icono. Ambas ediciones usan la misma colección, marcadores y preferencias de lectura.
 
 El script crea un entorno local, instala las versiones de `requirements.txt` y genera **dist\B-Library.exe**. Busca UnRAR en la instalación estándar de WinRAR. Para otra ubicación, agrega `-Unrar "D:\Herramientas\UnRAR.exe"` al comando. El ejecutable incluye Python, PDFium y UnRAR para poder copiarlo a otro equipo Windows x64.
 

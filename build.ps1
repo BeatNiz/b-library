@@ -1,4 +1,4 @@
-param([string]$Unrar = "$env:ProgramFiles\WinRAR\UnRAR.exe")
+param([string]$Unrar = "$env:ProgramFiles\WinRAR\UnRAR.exe", [switch]$PinkFloyd)
 $ErrorActionPreference = 'Stop'
 $originalPath = $env:Path
 Push-Location $PSScriptRoot
@@ -15,7 +15,21 @@ try {
     if ($LASTEXITCODE) { throw 'Fallo al instalar las dependencias.' }
     # Limit native dependency discovery to this environment and Windows.
     $env:Path = "$(Resolve-Path '.venv\Scripts');$env:SystemRoot\System32;$env:SystemRoot"
-    & $python -m PyInstaller --workpath build/qt --noconfirm --onefile --windowed --name B-Library --icon assets/reader.ico --version-file windows-version.txt --add-data 'assets;assets' --exclude-module tkinter --exclude-module PyQt6 --exclude-module PyQt5 --collect-all pypdfium2_raw --add-binary "$Unrar;." reader.py
+    $name = 'B-Library'
+    $entry = 'reader.py'
+    $icon = 'assets/reader.ico'
+    $versionFile = 'windows-version.txt'
+    if ($PinkFloyd) {
+        $name = 'B-Library Pink Floyd'
+        $entry = 'pink_floyd_reader.py'
+        $icon = 'assets/pink-floyd/prism.ico'
+        $versionFile = 'build/pink-floyd-version.txt'
+        [void][IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot 'build'))
+        $metadata = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'windows-version.txt'))
+        $metadata = $metadata.Replace('"B-Library"', '"B-Library Pink Floyd"').Replace('"B-Library.exe"', '"B-Library Pink Floyd.exe"')
+        [IO.File]::WriteAllText((Join-Path $PSScriptRoot $versionFile), $metadata, [Text.UTF8Encoding]::new($false))
+    }
+    & $python -m PyInstaller --workpath build/qt --noconfirm --onefile --windowed --name $name --icon $icon --version-file $versionFile --add-data 'assets;assets' --exclude-module tkinter --exclude-module PyQt6 --exclude-module PyQt5 --collect-all pypdfium2_raw --add-binary "$Unrar;." $entry
     if ($LASTEXITCODE) { throw 'Fallo al compilar B-Library.' }
 } finally {
     $env:Path = $originalPath

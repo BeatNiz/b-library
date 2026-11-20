@@ -404,7 +404,7 @@ class Catalog:
             "SELECT path,shelf FROM library_files ORDER BY path COLLATE NOCASE"
         ).fetchall()
 
-    def plan(self, shelf, destination):
+    def plan(self, shelf, destination, *, paths=None):
         dest = Path(destination).resolve(strict=True)
         if not dest.is_dir():
             raise ValueError(f"Destino no válido: {dest}")
@@ -428,7 +428,8 @@ class Catalog:
                 raise ValueError(f"Ya existe un archivo con el nombre de la carpeta: {target}")
             return target
 
-        directories = [directory(s) for s in folders if inside(s)]
+        pending = None if paths is None else {Path(p) for p in paths}
+        directories = [directory(s) for s in folders if inside(s)] if pending is None else [dest]
         used = set(directories)
         used.update(
             Path(r[0])
@@ -438,20 +439,29 @@ class Catalog:
         )
         moves = []
         for path, group in self.files():
-            if not inside(group):
-                continue
             src = Path(path)
+            if pending is None:
+                if not inside(group):
+                    continue
+                parent = directory(group)
+            else:
+                if src not in pending:
+                    continue
+                pending.remove(src)
+                parent = dest
             if not src.is_file() or src.is_symlink() or src.suffix.lower() not in FORMATS:
                 raise ValueError(f"No se puede mover: {src}")
-            target = directory(group) / src.name
+            target = parent / src.name
             if target == src:
                 continue
             number = 1
             while target in used or os.path.lexists(target):
                 number += 1
-                target = directory(group) / f"{src.stem} ({number}){src.suffix}"
+                target = parent / f"{src.stem} ({number}){src.suffix}"
             used.add(target)
             moves.append((src, target))
+        if pending:
+            raise ValueError("La selección cambió. Vuelve a elegir los archivos.")
         return directories, moves
 
     def finish(self, src, dst):
@@ -478,9 +488,9 @@ class Catalog:
                     if matches:
                         self.finish(src, dst)
 
-    def centralize(self, shelf, destination, preview, progress):
+    def centralize(self, shelf, destination, preview, progress, *, paths=None):
         # Recheck after confirmation, including newly created files and changed grouping.
-        if self.plan(shelf, destination) != preview:
+        if self.plan(shelf, destination, paths=paths) != preview:
             raise ValueError("El contenido cambió. Revisa una nueva vista previa.")
         directories, moves = preview
         for directory in directories:

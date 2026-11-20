@@ -61,7 +61,7 @@ from ht_editor import LetteringEditor
 from guided_tour import GuidedTour, SEEN_KEY
 from image_converter import ImageConverter
 from pdf_editor import PdfEditor
-from theme import ASSETS, ButtonGlyph, apply_theme, glyph
+from theme import ButtonGlyph, apply_theme, brand_wordmark, cover_art, glyph, is_floyd
 
 
 def folded(text):
@@ -127,7 +127,7 @@ class Hero(QFrame):
 
     def __init__(self, import_files, import_folder):
         super().__init__()
-        self.art = QPixmap(str(ASSETS / "astro-skull.webp"))
+        self.art = QPixmap(str(cover_art()))
         self.path = None
         self.caption = ""
         self.compact = None
@@ -180,7 +180,7 @@ class Hero(QFrame):
         self.grid.addWidget(self.actions, 1 if compact else 3, 1 if compact else 0)
         self.grid.setColumnStretch(0, 0 if compact else 1)
         self.grid.setColumnStretch(1, 1 if compact else 0)
-        self.setFixedHeight(64 if compact else 158)
+        self.setFixedHeight(64 if compact else (180 if is_floyd() else 158))
         self.update_caption()
 
     def update_caption(self):
@@ -210,13 +210,21 @@ class Hero(QFrame):
         frame = QPainterPath()
         frame.addRoundedRect(bounds, 12, 12)
         painter.setClipPath(frame)
-        painter.drawPixmap(self.rect(), self.art, source)
-        shade = QLinearGradient(0, 0, self.width() * 0.72, 0)
-        shade.setColorAt(0, QColor(14, 18, 25, 225))
-        shade.setColorAt(0.48, QColor(14, 18, 25, 174))
-        shade.setColorAt(1, QColor(14, 18, 25, 0))
-        painter.fillRect(self.rect(), shade)
-        painter.setPen(QPen(QColor("#494843"), 1))
+        if is_floyd():
+            # Frame the whole prism to the right of the library controls.
+            painter.fillRect(self.rect(), Qt.black)
+            art_width = min(self.width(), max(round(self.width() * .68), self.height() * 3))
+            art_height = round(art_width * self.art.height() / max(1, self.art.width()))
+            art_rect = QRectF(self.width() - art_width, (self.height() - art_height) / 2, art_width, art_height)
+            painter.drawPixmap(art_rect, self.art, QRectF(self.art.rect()))
+        else:
+            painter.drawPixmap(self.rect(), self.art, source)
+            shade = QLinearGradient(0, 0, self.width() * 0.72, 0)
+            shade.setColorAt(0, QColor(14, 18, 25, 225))
+            shade.setColorAt(0.48, QColor(14, 18, 25, 174))
+            shade.setColorAt(1, QColor(14, 18, 25, 0))
+            painter.fillRect(self.rect(), shade)
+        painter.setPen(QPen(QColor("#303030" if is_floyd() else "#494843"), 1))
         painter.drawPath(frame)
 
 
@@ -408,7 +416,7 @@ class Reader(QMainWindow):
         brand = QVBoxLayout()
         brand.setContentsMargins(0, 0, 0, 0)
         brand.setSpacing(0)
-        brand.addWidget(label("B-Library", "brand"))
+        brand.addWidget(brand_wordmark())
         credit = QLabel('Por <a href="https://github.com/BeatNiz" style="color:#edb687">BEATNIZ</a>')
         credit.setObjectName("authorCredit")
         credit.setTextFormat(Qt.RichText)
@@ -1263,12 +1271,14 @@ class Reader(QMainWindow):
         super().closeEvent(event)
 
 
-if __name__ == "__main__":
+def main(pink_floyd=False):
     if sys.platform == "win32":
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("BeatNiz.BLibrary")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+            "BeatNiz.BLibrary.PinkFloyd" if pink_floyd else "BeatNiz.BLibrary"
+        )
     app = QApplication(sys.argv)
     app.setApplicationName("B-Library")
-    apply_theme(app)
+    apply_theme(app, pink_floyd=pink_floyd)
     try:
         if sys.platform == "win32" and getattr(sys, "frozen", False):
             verify_executable_credit(sys.executable)
@@ -1277,9 +1287,13 @@ if __name__ == "__main__":
         QMessageBox.critical(None, "Crédito de autoría no válido",
                              "No se pudo verificar el crédito de BeatNiz. "
                              "Vuelve a abrir B-Library desde una copia original.")
-        sys.exit(1)
+        return 1
     window.show()
     if len(sys.argv) > 1:
         window.open_book(sys.argv[1])
     QTimer.singleShot(0, window.offer_tutorial)
-    sys.exit(app.exec())
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -85,6 +85,59 @@ class TutorialTests(unittest.TestCase):
         reader.offer_tutorial()
         self.assertIsNone(reader.tour)
 
+    def test_empty_gallery_previews_tools_without_activating_actions(self):
+        reader = self.window()
+        c = reader.collection
+        reader.start_tutorial()
+        tour = reader.tour
+        select_all = next(i for i, step in enumerate(tour.steps) if step[1] is c.select_all)
+        self.assertTrue(c.batch_tools.isHidden())
+        tour.show_step(select_all)
+        self.assertTrue(c.select_all.isVisible())
+        self.assertFalse(c.select_all.isEnabled())
+        tour.advance()
+        self.assertIs(tour.anchor, c.batch_mark)
+        self.assertTrue(c.batch_mark.isVisible())
+        self.assertFalse(c.batch_mark.isEnabled())
+        tour.show_step(select_all - 1)
+        self.assertTrue(c.batch_tools.isHidden())
+        tour.show_step(select_all + 2)
+        with patch.object(c, "confirm_removal") as confirm:
+            QTest.mouseClick(tour, Qt.LeftButton, pos=tour.highlight.center())
+            self.assertIn("Papelera", tour.description.text())
+            QTest.keyClick(tour.forward, Qt.Key_Escape)
+            confirm.assert_not_called()
+        self.assertFalse(c.multi_select.isChecked())
+        self.assertTrue(c.batch_tools.isHidden())
+        self.assertTrue(c.select_all.isHidden())
+        self.assertEqual(reader.catalog.files(), [])
+
+    def test_replay_preserves_gallery_selection_filter_and_files(self):
+        reader = self.window()
+        c = reader.collection
+        paths = [self.root / name for name in ("Uno.pdf", "Dos.pdf", "Tres.cbz")]
+        for path in paths:
+            path.touch()
+        reader.catalog.add(paths)
+        c.reload()
+        c.format_filter.setCurrentText("PDF")
+        c.multi_select.click()
+        c.select_all.click()
+        selected = set(c.selected())
+        self.assertEqual(selected, set(map(str, paths[:2])))
+        reader.start_tutorial()
+        tour = reader.tour
+        while reader.tour is not None:
+            tour.advance()
+        self.assertIs(reader.tabs.currentWidget(), c)
+        self.assertTrue(c.multi_select.isChecked())
+        self.assertTrue(c.batch_manage.isVisible())
+        self.assertEqual(set(c.selected()), selected)
+        self.assertEqual(c.format_filter.currentText(), "PDF")
+        self.assertTrue(all(path.exists() for path in paths))
+        self.assertEqual(reader.catalog.favorites(), [])
+        self.assertEqual({path for path, _ in reader.catalog.files()}, set(map(str, paths)))
+
     def test_first_launch_with_book_stays_on_saved_page(self):
         reader = self.window()
         path = self.root / "Manga.cbz"
