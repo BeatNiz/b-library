@@ -42,11 +42,10 @@ class Catalog:
                 "CREATE TABLE IF NOT EXISTS library_moves(src TEXT PRIMARY KEY,dst TEXT NOT NULL,digest TEXT NOT NULL)"
             )
             columns = {row[1] for row in db.execute("PRAGMA table_info(library_files)")}
-            for flag in ("in_list", "favorite"):
-                if flag not in columns:
-                    db.execute(
-                        f"ALTER TABLE library_files ADD COLUMN {flag} INTEGER NOT NULL DEFAULT 0"
-                    )
+            if "favorite" not in columns:
+                db.execute(
+                    "ALTER TABLE library_files ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0"
+                )
             db.execute(
                 "CREATE VIEW IF NOT EXISTS active_recent AS "
                 "SELECT f.path, r.page, r.used, r.rowid AS sequence FROM recent r "
@@ -87,12 +86,10 @@ class Catalog:
                 "UPDATE library_files SET shelf=? WHERE path=?", ((shelf, str(p)) for p in paths)
             )
 
-    def set_membership(self, paths, flag, enabled):
-        if flag not in ("in_list", "favorite"):
-            raise ValueError("Lista desconocida")
+    def set_favorite(self, paths, enabled):
         with self.db:
             self.db.executemany(
-                f"UPDATE library_files SET {flag}=? WHERE path=?",
+                "UPDATE library_files SET favorite=? WHERE path=?",
                 ((enabled, str(path)) for path in paths),
             )
 
@@ -111,10 +108,8 @@ class Catalog:
                     ((str(p),) for p in paths),
                 )
 
-    def members(self, flag):
-        if flag not in ("in_list", "favorite"):
-            raise ValueError("Lista desconocida")
-        return [p for p, in self.db.execute(f"SELECT path FROM library_files WHERE {flag}=1")]
+    def favorites(self):
+        return [p for p, in self.db.execute("SELECT path FROM library_files WHERE favorite=1")]
 
     def forget(self, paths):
         paths = list(paths)

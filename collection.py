@@ -34,7 +34,6 @@ from catalog import Catalog, FORMATS, folder_name
 
 VIEWS = ("Lista", "Detalles", "Íconos grandes", "Íconos medianos", "Íconos pequeños")
 SIZES = (128, 80, 40)
-SECTIONS = {"in_list": "Mi lista", "favorite": "Favoritos", "recent": "Recientes"}
 
 
 class MoveJob(QThread):
@@ -67,12 +66,13 @@ class Collection(QWidget):
     opened = Signal(str)
     changed = Signal()
 
-    def __init__(self, catalog):
+    def __init__(self, catalog, *, favorites=False):
         super().__init__()
         self.catalog = catalog
         self.job = None
-        self.section = None
+        self.favorites = favorites
         self.group = ""
+        self.view_key = "favorites/view" if favorites else "catalog/view"
         self.settings = QSettings("BeatNiz", "B-Reader")
         self.cover_cache = {}
         layout = QVBoxLayout(self)
@@ -89,7 +89,7 @@ class Collection(QWidget):
         bar.addStretch()
         self.view = QComboBox()
         self.view.addItems(VIEWS)
-        self.view.setCurrentText(self.settings.value("catalog/view", "Detalles"))
+        self.view.setCurrentText(self.settings.value(self.view_key, "Detalles"))
         bar.addWidget(self.view)
         split = QSplitter()
         layout.addWidget(split, 1)
@@ -98,6 +98,8 @@ class Collection(QWidget):
         self.tree.customContextMenuRequested.connect(self.folder_menu)
         self.tree.setHeaderLabel("Biblioteca")
         split.addWidget(self.tree)
+        self.tree.setVisible(not favorites)
+        self.new_shelf.setVisible(not favorites)
         self.stack = QStackedWidget()
         split.addWidget(self.stack)
         split.setSizes([215, 680])
@@ -135,19 +137,16 @@ class Collection(QWidget):
         menu.addAction("Importar archivos…", self.import_files)
         menu.addAction("Importar carpeta…", self.import_folder)
         menu.addSeparator()
-        centralize = menu.addAction("Centralizar en…", self.centralize)
-        menu.aboutToShow.connect(lambda: centralize.setEnabled(self.section is None))
+        menu.addAction("Centralizar en…", self.centralize)
         return menu
 
     def reload(self):
+        if self.favorites:
+            self.reload_files()
+            return
         self.tree.blockSignals(True)
         self.tree.clear()
-        sections = {}
-        for key, label in SECTIONS.items():
-            item = QTreeWidgetItem(self.tree, [label])
-            item.setData(0, Qt.UserRole + 1, key)
-            sections[key] = item
-        root = QTreeWidgetItem(self.tree, ["Biblioteca (raíz)"])
+        root = QTreeWidgetItem(self.tree, ["Todos los archivos"])
         root.setData(0, Qt.UserRole, "")
         nodes = {"": root}
         for shelf in self.catalog.shelves()[1:]:
@@ -155,7 +154,7 @@ class Collection(QWidget):
             item = QTreeWidgetItem(nodes[parent], [leaf])
             item.setData(0, Qt.UserRole, shelf)
             nodes[shelf] = item
-        self.tree.setCurrentItem(sections.get(self.section) or nodes.get(self.group, root))
+        self.tree.setCurrentItem(nodes.get(self.group, root))
         self.tree.expandAll()
         self.tree.blockSignals(False)
         self.selected_folder(self.tree.currentItem())
@@ -163,20 +162,18 @@ class Collection(QWidget):
     def selected_folder(self, item, *_):
         if item is None:
             return
-        self.section = item.data(0, Qt.UserRole + 1)
         self.group = item.data(0, Qt.UserRole) or ""
-        self.new_shelf.setEnabled(self.section is None)
+        self.reload_files()
+
+    def reload_files(self):
         self.model.clear()
         self.model.setHorizontalHeaderLabels(["Archivo", "Formato", "Ubicación en Windows"])
-        if self.section == "recent":
-            rows = [Path(p) for p, _ in self.catalog.recents()]
-        else:
-            paths = (
-                self.catalog.members(self.section)
-                if self.section
-                else [p for p, group in self.catalog.files() if group == self.group]
-            )
-            rows = sorted(map(Path, paths), key=lambda p: p.name.casefold())
+        paths = (
+            self.catalog.favorites()
+            if self.favorites
+            else [p for p, folder in self.catalog.files() if not self.group or folder == self.group]
+        )
+        rows = sorted(map(Path, paths), key=lambda p: (p.name.casefold(), str(p).casefold()))
         icon = self.style().standardIcon(QStyle.SP_FileIcon)
         for path in rows:
             name = QStandardItem(icon, path.stem)
@@ -188,22 +185,17 @@ class Collection(QWidget):
         self.details.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.details.setColumnWidth(1, 75)
         self.details.setColumnWidth(2, 230)
-        title = SECTIONS.get(self.section) or self.group or "Biblioteca"
-        hints = {
-            "in_list": "Selecciona títulos en una carpeta y usa Gestionar → Añadir a Mi lista.",
-            "favorite": "Selecciona títulos en una carpeta y usa Gestionar → Añadir a Favoritos.",
-            "recent": "Aquí aparecerán los libros que abras.",
-        }
+        title = "Favoritos" if self.favorites else self.group or "Mi colección"
         self.status.setText(
-            hints[self.section]
-            if not rows and self.section
+            "En Mi colección, selecciona un título y elige Gestionar → Añadir a Favoritos."
+            if self.favorites and not rows
             else f"{title}   ·   {len(rows)} archivos"
         )
         self.timer.start(30)
 
     def set_view(self, *_):
         index = self.view.currentIndex()
-        self.settings.setValue("catalog/view", self.view.currentText())
+        self.settings.setValue(self.view_key, self.view.currentText())
         self.stack.setCurrentWidget(self.details if index == 1 else self.icons)
         self.icons.setViewMode(QListView.IconMode if index >= 2 else QListView.ListMode)
         self.icons.setMovement(QListView.Static)
@@ -275,50 +267,22 @@ class Collection(QWidget):
         menu.clear()
         paths = self.selected()
         selected = set(paths)
-        for flag in ("in_list", "favorite"):
-            members = set(self.catalog.members(flag))
-            for enabled, verb in ((True, "Añadir a"), (False, "Quitar de")):
-                action = menu.addAction(f"{verb} {SECTIONS[flag]}")
-                action.setEnabled(bool(selected - members if enabled else selected & members))
-                action.triggered.connect(
-                    lambda checked=False, f=flag, value=enabled: self.change_membership(
-                        paths, f, value
-                    )
-                )
-        menu.addSeparator()
-        recent_paths = {p for p, _ in self.catalog.recents()}
-        menu.addAction("Quitar de Recientes", lambda: self.remove_recent(paths)).setEnabled(
-            bool(selected & recent_paths)
-        )
-        if self.section == "recent":
-            menu.addAction("Vaciar recientes…", self.clear_recents).setEnabled(bool(recent_paths))
+        members = set(self.catalog.favorites())
+        for enabled, verb in ((True, "Añadir a"), (False, "Quitar de")):
+            action = menu.addAction(f"{verb} Favoritos")
+            action.setEnabled(bool(selected - members if enabled else selected & members))
+            action.triggered.connect(
+                lambda checked=False, value=enabled: self.change_favorites(paths, value)
+            )
         menu.addSeparator()
         menu.addAction("Agrupar en…", self.group_files).setEnabled(bool(paths))
         menu.addAction("Quitar acceso de la biblioteca…", self.forget).setEnabled(bool(paths))
 
-    def change_membership(self, paths, flag, enabled):
-        self.catalog.set_membership(paths, flag, enabled)
+    def change_favorites(self, paths, enabled):
+        self.catalog.set_favorite(paths, enabled)
         self.reload()
         action = "Se añadió la selección a" if enabled else "Se quitó la selección de"
-        self.status.setText(f"{action} {SECTIONS[flag]}.")
-
-    def remove_recent(self, paths):
-        self.catalog.hide_recent(paths)
-        self.changed.emit()
-
-    def clear_recents(self):
-        if (
-            QMessageBox.question(
-                self,
-                "Vaciar recientes",
-                "¿Quitar todas las lecturas de Recientes? Se conservará la página de cada libro.",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No,
-            )
-            == QMessageBox.Yes
-        ):
-            self.catalog.hide_recent()
-            self.changed.emit()
+        self.status.setText(f"{action} Favoritos.")
 
     def new_folder(self):
         name, ok = QInputDialog.getText(self, "Nueva carpeta virtual", "Nombre de la carpeta")
@@ -392,8 +356,8 @@ class Collection(QWidget):
         )
         if ok:
             self.catalog.assign(paths, answer[1:])
-            self.section = None
-            self.group = answer[1:]
+            if not self.favorites:
+                self.group = answer[1:]
             self.reload()
 
     def forget(self):
@@ -416,8 +380,6 @@ class Collection(QWidget):
         )
         try:
             self.catalog.add(paths, self.group)
-            if paths:
-                self.section = None
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, "Importación", str(exc))
         self.reload()
@@ -429,7 +391,8 @@ class Collection(QWidget):
         root = Path(path)
         try:
             known = {s.casefold(): s for s in self.catalog.shelves()}
-            top = "/".join(filter(None, (self.group, folder_name(root.name))))
+            name = root.name or root.anchor.strip("\\:").split("\\")[-1]
+            top = "/".join(filter(None, (self.group, folder_name(name))))
             with self.catalog.db:
                 for directory, dirs, files in root.walk(on_error=self.raise_error):
                     dirs[:] = [
@@ -452,10 +415,7 @@ class Collection(QWidget):
                                 "INSERT OR IGNORE INTO library_files(path,shelf) VALUES(?,?)",
                                 (str(p.resolve()), shelf),
                             )
-            self.section = None
-            self.group = next(
-                (s for s in self.catalog.shelves() if s.casefold() == top.casefold()), top
-            )
+            self.group = ""
         except (OSError, ValueError, sqlite3.Error) as exc:
             QMessageBox.warning(self, "Importación", str(exc))
         self.reload()

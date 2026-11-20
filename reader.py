@@ -23,12 +23,12 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
-    QMenu,
+    QAbstractItemView,
+    QSplitter,
     QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
-    QSizePolicy,
     QStackedWidget,
     QTabWidget,
     QTreeWidget,
@@ -107,6 +107,7 @@ class Hero(QFrame):
         title="Biblioteca",
         hint="Arrastra aquí un PDF, CBR o CBZ.",
         action_text="Abrir archivo…",
+        folder_action=None,
     ):
         super().__init__()
         self.art = QPixmap(str(ASSETS / "astro-skull.webp"))
@@ -117,7 +118,12 @@ class Hero(QFrame):
         layout.addStretch()
         layout.addWidget(label(title, "title"))
         layout.addWidget(label(hint))
-        layout.addWidget(button(action_text, action, "primary"), alignment=Qt.AlignLeft)
+        actions = QHBoxLayout()
+        actions.addWidget(button(action_text, action, "primary"))
+        if folder_action:
+            actions.addWidget(button("Importar carpeta…", folder_action))
+        actions.addStretch()
+        layout.addLayout(actions)
         layout.addStretch()
 
     def paintEvent(self, event):
@@ -138,7 +144,8 @@ class Hero(QFrame):
 
 class Scenes(QFrame):
     chosen = Signal(str, int)
-    filtered = Signal(bool)
+    edit_requested = Signal(str, int)
+    delete_requested = Signal(list)
 
     def __init__(self, library):
         super().__init__()
@@ -146,7 +153,19 @@ class Scenes(QFrame):
         self.rows = []
         self.setObjectName("panel")
         layout = QVBoxLayout(self)
-        layout.addWidget(label("Buscar escenas" if library else "Marcadores", "section"))
+        heading = QHBoxLayout()
+        layout.addLayout(heading)
+        heading.addWidget(label("Escenas" if library else "Marcadores", "section"))
+        heading.addStretch()
+        if library:
+            self.manage = QPushButton("Gestionar escenas")
+            self.manage.setCheckable(True)
+            heading.addWidget(self.manage)
+            self.edit = button("Editar…", self.edit_selected)
+            self.delete = button("Eliminar…", self.delete_selected)
+            heading.addWidget(self.edit)
+            heading.addWidget(self.delete)
+
         filters = QHBoxLayout() if library else QVBoxLayout()
         self.query = QLineEdit()
         self.query.setClearButtonEnabled(True)
@@ -174,7 +193,38 @@ class Scenes(QFrame):
         self.list.itemClicked.connect(self.activate)
         self.list.itemActivated.connect(self.activate)
 
+        if library:
+            self.manage.toggled.connect(self.set_managing)
+            self.list.itemSelectionChanged.connect(self.update_actions)
+            self.set_managing(False)
+
+    def set_managing(self, active):
+        self.edit.setVisible(active)
+        self.delete.setVisible(active)
+        self.list.setSelectionMode(
+            QAbstractItemView.ExtendedSelection if active else QAbstractItemView.SingleSelection
+        )
+        self.list.clearSelection()
+        self.update_actions()
+
+    def update_actions(self):
+        count = len(self.list.selectedItems())
+        self.edit.setEnabled(count == 1)
+        self.delete.setEnabled(count > 0)
+
+    def edit_selected(self):
+        selected = self.list.selectedItems()
+        if len(selected) == 1:
+            self.edit_requested.emit(*selected[0].data(0, Qt.UserRole))
+
+    def delete_selected(self):
+        self.delete_requested.emit(
+            [item.data(0, Qt.UserRole) for item in self.list.selectedItems()]
+        )
+
     def activate(self, item, column):
+        if self.library and self.manage.isChecked():
+            return
         path, page = item.data(0, Qt.UserRole)
         self.chosen.emit(path, page)
 
@@ -205,29 +255,25 @@ class Scenes(QFrame):
         query, tag = folded(self.query.text().strip()), self.tag.currentData()
         active = bool(query or tag)
         self.list.clear()
-        if active or not self.library:
-            for path, page, name, group in self.rows:
-                if query not in folded(name) or (tag and tag not in group):
-                    continue
-                title = name or f"Página {page+1}"
-                group_text = ", ".join(group.values())
-                values = (
-                    [title, self.titles[path], group_text, str(page + 1)]
-                    if self.library
-                    else [title + (" · " + group_text if group_text else ""), str(page + 1)]
-                )
-                item = QTreeWidgetItem(self.list, values)
-                item.setData(0, Qt.UserRole, (path, page))
-                item.setToolTip(0, title + (" · " + group_text if group_text else ""))
-                if self.library:
-                    item.setToolTip(1, path)
+        for path, page, name, group in self.rows:
+            if query not in folded(name) or (tag and tag not in group):
+                continue
+            title = name or f"Página {page+1}"
+            group_text = ", ".join(group.values())
+            values = (
+                [title, self.titles[path], group_text, str(page + 1)]
+                if self.library
+                else [title + (" · " + group_text if group_text else ""), str(page + 1)]
+            )
+            item = QTreeWidgetItem(self.list, values)
+            item.setData(0, Qt.UserRole, (path, page))
+            item.setToolTip(0, title + (" · " + group_text if group_text else ""))
+            if self.library:
+                item.setToolTip(1, path)
         count = self.list.topLevelItemCount()
         self.status.setText(
             f"{count} escenas" if count else "Sin coincidencias" if active else "Sin marcadores"
         )
-        self.status.setVisible(active or not self.library)
-        self.list.setVisible(active or not self.library)
-        self.filtered.emit(active)
 
 
 class Reader(QMainWindow):
@@ -276,11 +322,6 @@ class Reader(QMainWindow):
         bar.addWidget(label("B-Reader", "brand"))
         self.pick_button = button("Abrir…", self.pick)
         bar.addWidget(self.pick_button)
-        recent = QPushButton("Recientes")
-        self.menu = QMenu(recent)
-        self.menu.aboutToShow.connect(self.populate_recent)
-        recent.setMenu(self.menu)
-        bar.addWidget(recent)
         self.transfer = QPushButton("Importar / Exportar")
         bar.addWidget(self.transfer)
         bar.addStretch()
@@ -300,29 +341,55 @@ class Reader(QMainWindow):
             title="Mi colección",
             hint="Organiza tus PDF, CBR y CBZ en carpetas.",
             action_text="Importar archivos…",
+            folder_action=self.collection.import_folder,
         )
         collection_header.setFixedHeight(134)
         self.collection.layout().insertWidget(0, collection_header)
         self.collection.opened.connect(self.open_book)
         self.collection.changed.connect(self.home)
         self.tabs.addTab(self.collection, "Mi colección")
-        self.tabs.addTab(self.library, "Escenas y recientes")
+        self.favorites = Collection(self.catalog, favorites=True)
+        self.favorites.opened.connect(self.open_book)
+        self.favorites.changed.connect(self.home)
+        self.tabs.addTab(self.favorites, "Favoritos")
+        self.tabs.addTab(self.library, "Escenas y vistos")
+        self.tabs.currentChanged.connect(self.library_tab_changed)
         self.transfer.setMenu(self.collection.menu(self.transfer))
         self.transfer.menu().aboutToShow.connect(
             lambda: self.tabs.setCurrentWidget(self.collection)
         )
         home = QVBoxLayout(self.library)
-        self.hero = Hero(self.pick)
-        home.addWidget(self.hero, 4)
+        split = QSplitter(Qt.Vertical)
+        home.addWidget(split)
         self.search = Scenes(True)
-        home.addWidget(self.search)
-        self.recent, self.cards = surface(QHBoxLayout)
-        self.recent_title = label("Continuar leyendo", "section")
-        home.addWidget(self.recent_title)
-        home.addWidget(self.recent)
-        home.addStretch(1)
-        self.search.filtered.connect(self.show_recent)
+        split.addWidget(self.search)
         self.search.chosen.connect(self.open_book)
+        self.search.edit_requested.connect(self.edit_scene)
+        self.search.delete_requested.connect(self.delete_scenes)
+        panel, seen_layout = surface(QVBoxLayout)
+        split.addWidget(panel)
+        bar = QHBoxLayout()
+        seen_layout.addLayout(bar)
+        bar.addWidget(label("Vistos", "section"))
+        bar.addStretch()
+        self.resume = button("Continuar leyendo", self.resume_seen)
+        self.remove_seen = button("Quitar de vistos", self.remove_selected_seen)
+        self.clear_seen = button("Vaciar historial…", self.clear_history)
+        for control in (self.resume, self.remove_seen, self.clear_seen):
+            bar.addWidget(control)
+        self.seen = QTreeWidget()
+        self.seen.setRootIsDecorated(False)
+        self.seen.setHeaderLabels(["Título", "Última página"])
+        self.seen.header().setSectionResizeMode(0, QHeaderView.Stretch)
+        self.seen.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.seen.setIconSize(QSize(32, 40))
+        self.seen.itemActivated.connect(lambda item, _: self.open_book(item.data(0, Qt.UserRole)))
+        self.seen.itemSelectionChanged.connect(self.update_seen_actions)
+        seen_layout.addWidget(self.seen)
+        self.cover_timer = QTimer(self, singleShot=True)
+        self.cover_timer.timeout.connect(self.seen_cover)
+        self.seen.verticalScrollBar().valueChanged.connect(lambda: self.cover_timer.start(40))
+        split.setSizes([330, 240])
         self.build_reader()
         self.shortcuts = []
         for key, fn in [
@@ -421,64 +488,116 @@ class Reader(QMainWindow):
         self.draw_timer.stop()
         self.stack.setCurrentWidget(self.tabs)
         self.collection.reload()
+        self.favorites.reload()
         self.transfer.show()
         self.setWindowTitle("Biblioteca · B-Reader")
         self.pick_button.show()
         for b in (self.home_button, self.full_button):
             b.hide()
-        clear_layout(self.cards)
-        rows = self.catalog.recents(3)
-        self.has_recent = bool(rows)
-        for path, page in rows:
-            card = button(
-                f"{Path(path).stem}\nPág. {page+1}", lambda p=path: self.open_book(p), "card"
-            )
-            card.setToolTip(path)
-            card.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-            self.cards.addWidget(card, 1)
-            QTimer.singleShot(60, card, lambda p=path, b=card: self.cover(p, b))
+        self.reload_scenes()
+        self.reload_seen()
+
+    def library_tab_changed(self, index):
+        tab = self.tabs.widget(index)
+        if tab is self.collection:
+            self.collection.group = ""
+            self.collection.reload()
+        elif tab is self.favorites:
+            self.favorites.reload()
+        elif tab is self.library:
+            self.cover_timer.start(30)
+
+    def reload_scenes(self):
         self.search.reload(
             self.db.execute("SELECT path,page,name,tags FROM bookmarks ORDER BY name,path,page")
         )
 
-    def cover(self, path, card):
-        if self.book:
+    def reload_seen(self):
+        self.seen.clear()
+        for path, page in self.catalog.recents():
+            item = QTreeWidgetItem(self.seen, [Path(path).name, str(page + 1)])
+            item.setData(0, Qt.UserRole, path)
+            item.setToolTip(0, path)
+        self.update_seen_actions()
+        self.clear_seen.setEnabled(self.seen.topLevelItemCount() > 0)
+        self.cover_timer.start(30)
+
+    def seen_cover(self):
+        if not self.seen.isVisible():
             return
-        try:
-            stamp = Path(path).stat().st_mtime_ns
-            key = (path, stamp)
-            if key not in self.covers:
-                b = Book(path)
+        item = self.seen.itemAt(2, 2) or self.seen.topLevelItem(0)
+        while item and self.seen.visualItemRect(item).intersects(self.seen.viewport().rect()):
+            if not item.data(0, Qt.UserRole + 1):
+                item.setData(0, Qt.UserRole + 1, True)
+                path = item.data(0, Qt.UserRole)
                 try:
-                    img = pixmap(b.thumbnail(0))
-                finally:
-                    b.close()
-                if len(self.covers) >= 3:
-                    self.covers.pop(next(iter(self.covers)))
-                self.covers[key] = QIcon(img)
-            card.setIcon(self.covers[key])
-            card.setIconSize(QSize(48, 62))
-        except Exception:
-            pass
+                    key = (path, Path(path).stat().st_mtime_ns)
+                    if key not in self.covers:
+                        book = Book(path)
+                        try:
+                            icon = QIcon(pixmap(book.thumbnail(0)))
+                        finally:
+                            book.close()
+                        if len(self.covers) >= 40:
+                            self.covers.pop(next(iter(self.covers)))
+                        self.covers[key] = icon
+                    item.setIcon(0, self.covers[key])
+                except Exception:
+                    pass
+                self.cover_timer.start(15)
+                return
+            item = self.seen.itemBelow(item)
 
-    def show_recent(self, active):
-        self.recent.setVisible(self.has_recent and not active)
-        self.recent_title.setVisible(self.has_recent and not active)
+    def update_seen_actions(self):
+        count = len(self.seen.selectedItems())
+        self.resume.setEnabled(count == 1)
+        self.remove_seen.setEnabled(count > 0)
 
-    def populate_recent(self):
-        self.menu.clear()
-        for p, _ in self.catalog.recents(10):
-            self.menu.addAction(Path(p).name, lambda checked=False, path=p: self.open_book(path))
-        if self.menu.isEmpty():
-            self.menu.addAction("Sin lecturas recientes").setEnabled(False)
+    def resume_seen(self):
+        selected = self.seen.selectedItems()
+        if len(selected) == 1:
+            self.open_book(selected[0].data(0, Qt.UserRole))
 
-        self.menu.addSeparator()
-        self.menu.addAction("Gestionar recientes…", self.manage_recent)
+    def remove_selected_seen(self):
+        self.catalog.hide_recent(item.data(0, Qt.UserRole) for item in self.seen.selectedItems())
+        self.reload_seen()
 
-    def manage_recent(self):
-        self.collection.section = "recent"
-        self.tabs.setCurrentWidget(self.collection)
-        self.home()
+    def clear_history(self):
+        if (
+            QMessageBox.question(
+                self,
+                "Vaciar historial",
+                "¿Quitar todos los títulos de Vistos? Se conservarán los marcadores y las páginas de lectura.",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            == QMessageBox.Yes
+        ):
+            self.catalog.hide_recent()
+            self.reload_seen()
+
+    def edit_scene(self, path, page):
+        row = self.db.execute(
+            "SELECT name,tags FROM bookmarks WHERE path=? AND page=?", (path, page)
+        ).fetchone()
+        if row:
+            self.mark_dialog(path, page, *row, False)
+
+    def delete_scenes(self, scenes):
+        if (
+            scenes
+            and QMessageBox.question(
+                self,
+                "Eliminar escenas",
+                f"¿Eliminar los marcadores seleccionados ({len(scenes)})?",
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            == QMessageBox.Yes
+        ):
+            with self.db:
+                self.db.executemany("DELETE FROM bookmarks WHERE path=? AND page=?", scenes)
+            self.reload_scenes()
 
     def pick(self):
         path, _ = QFileDialog.getOpenFileName(
@@ -706,7 +825,7 @@ class Reader(QMainWindow):
 
     def change_mark(self, page, add):
         if add:
-            self.mark_dialog(page, "", "", True)
+            self.mark_dialog(self.path, page, "", "", True)
         else:
             with self.db:
                 self.db.execute("DELETE FROM bookmarks WHERE path=? AND page=?", (self.path, page))
@@ -721,9 +840,9 @@ class Reader(QMainWindow):
                 "SELECT name,tags FROM bookmarks WHERE path=? AND page=?", (self.path, page)
             ).fetchone()
             if row:
-                self.mark_dialog(page, *row, False)
+                self.mark_dialog(self.path, page, *row, False)
 
-    def mark_dialog(self, page, name, raw, add):
+    def mark_dialog(self, path, page, name, raw, add):
         dialog = QDialog(self)
         dialog.setWindowTitle("Guardar marcador" if add else "Editar marcador")
         form = QFormLayout(dialog)
@@ -744,15 +863,18 @@ class Reader(QMainWindow):
                 if add:
                     self.db.execute(
                         "INSERT OR IGNORE INTO bookmarks(path,page,name,tags) VALUES(?,?,?,?)",
-                        (self.path, page, *values),
+                        (path, page, *values),
                     )
                 else:
                     self.db.execute(
                         "UPDATE bookmarks SET name=?,tags=? WHERE path=? AND page=?",
-                        (*values, self.path, page),
+                        (*values, path, page),
                     )
-            self.reload_marks()
-            self.update_mark_actions()
+            if self.book:
+                self.reload_marks()
+                self.update_mark_actions()
+            else:
+                self.reload_scenes()
 
     def jump(self):
         if self.book:

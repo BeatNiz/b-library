@@ -1,8 +1,8 @@
 # B-Reader
 
-Lector de PDF y cómics CBR/CBZ para Windows. Abre el ejecutable y arrastra un libro a la ventana, o pulsa **Abrir…**. La biblioteca muestra las tres últimas lecturas con su página guardada. Durante la lectura, el botón **Biblioteca** vuelve a esa vista. El menú **Recientes** recupera las últimas diez lecturas. Cada archivo conserva su página al volver a abrirlo desde la misma ubicación.
+Lector de PDF y cómics CBR/CBZ para Windows. Abre el ejecutable y arrastra un libro a la ventana, o pulsa **Abrir…**. La biblioteca abre en **Mi colección**. Desde el lector puedes volver con **Biblioteca**.
 
-El tema **Astro Skull** combina una portada ilustrada de ciencia ficción, un emblema de casco y calavera, y controles verde pátina con iconos de lectura. Las tarjetas de lecturas recientes muestran la portada y la última página guardada. Desde **Buscar escenas en la biblioteca** puedes buscar por nombre entre los marcadores de todos los archivos guardados, aunque no figuren en Recientes. Un clic en el resultado abre el cómic en la página marcada con sus preferencias de lectura. **Ctrl+F** enfoca la búsqueda de la biblioteca o la del cómic, según la vista.
+El tema **Astro Skull** combina una portada ilustrada de ciencia ficción, un emblema orbital y controles verde pátina. **Escenas y vistos** reúne los marcadores de todos tus libros y el historial de lectura. Haz clic en una escena para abrir su página. **Ctrl+F** enfoca la búsqueda de escenas de la biblioteca o del libro abierto.
 
 Al crear o editar un marcador, puedes añadir varias etiquetas separadas por comas (por ejemplo, *Batalla, Favoritos*). En la biblioteca, el selector **Todas las etiquetas** permite elegir una etiqueta de cualquier cómic. En el panel de marcadores solo aparecen las del archivo abierto. El filtro funciona por sí solo, incluso con escenas sin nombre, y se puede combinar con la búsqueda por nombre. Vuelve a **Todas las etiquetas** para quitar el filtro.
 
@@ -12,9 +12,11 @@ La interfaz está hecha con PySide6 (Qt Widgets). Astro Skull se aplica a la bib
 
 **Mi colección** reúne los accesos internos a PDF, CBR y CBZ. Puedes importar archivos o el árbol de una carpeta desde **Importar / Exportar**, crear carpetas y subcarpetas virtuales y usar **Agrupar en…** con varios archivos seleccionados. Un doble clic abre el libro. Las vistas disponibles son lista, detalles e íconos grandes, medianos o pequeños. **Quitar acceso** conserva el original en Windows.
 
-En la barra lateral, **Mi lista** reúne los títulos que quieres leer, **Favoritos** guarda tus elecciones y **Recientes** ordena las lecturas por su última apertura o avance. Selecciona uno o más títulos y abre **Gestionar** o haz clic derecho para añadirlos o quitarlos de cada lista. El mismo título puede estar en ambas listas y conservar su carpeta virtual.
+En **Mi colección**, **Todos los archivos** muestra también los libros guardados en subcarpetas. Selecciona una carpeta del árbol para filtrar. Los botones **Importar archivos…** e **Importar carpeta…** permiten incorporar accesos; el segundo recorre el árbol completo y conserva su estructura. Las importaciones repetidas respetan los accesos existentes.
 
-Desde **Recientes** puedes retirar lecturas concretas o elegir **Gestionar → Vaciar recientes…**. El menú de la barra y las tarjetas de **Continuar leyendo** reflejan el cambio. Al reabrir el libro, vuelve a Recientes en la página guardada. **Quitar acceso de la biblioteca…** retira el acceso de su carpeta y de los tres listados. El archivo, sus marcadores y el progreso se conservan.
+**Favoritos** tiene su propia pestaña. Usa **Gestionar** o el clic derecho sobre uno o más títulos para añadirlos o retirarlos de Favoritos.
+
+En **Escenas y vistos**, activa **Gestionar escenas** para editar el nombre y las etiquetas de un marcador o eliminar varios. En **Vistos**, selecciona una lectura para continuar, selecciona varias para quitarlas o usa **Vaciar historial…**. Se conserva la página guardada. **Quitar acceso de la biblioteca…** retira el acceso y conserva el archivo, sus marcadores y el progreso.
 
 Selecciona una carpeta virtual (o la raíz para toda la colección) y pulsa **Importar / Exportar → Centralizar en…**. El selector nativo de Windows pide la carpeta de destino. La vista previa muestra las carpetas y cada movimiento antes de confirmar. Para *Serie 1*, el resultado será `Destino/Serie 1`, con sus subcarpetas. Los archivos con nombres repetidos reciben un sufijo numérico. Cada movimiento completado actualiza historial, preferencias y marcadores. Si detienes el proceso, los archivos ya trasladados permanecen en el destino y puedes volver a centralizar el resto.
 

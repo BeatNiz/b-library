@@ -68,8 +68,7 @@ class CentralizationTests(unittest.TestCase):
 
     def test_lists_history_and_progress_after_move_and_removal(self):
         source = self.add_book("original", self.shelf)
-        for flag in ("in_list", "favorite"):
-            self.catalog.set_membership([source], flag, True)
+        self.catalog.set_favorite([source], True)
         with self.db:
             self.db.execute("INSERT INTO recent VALUES(?, 8, 100)", (str(source),))
         plan = self.catalog.plan(self.shelf, self.destination)
@@ -77,15 +76,14 @@ class CentralizationTests(unittest.TestCase):
         target = plan[1][0][1]
         reopened = Catalog(self.db)
         self.assertEqual(reopened.recents(), [(str(target), 8)])
-        for flag in ("in_list", "favorite"):
-            self.assertEqual(reopened.members(flag), [str(target)])
-        reopened.set_membership([target], "favorite", False)
-        self.assertEqual(reopened.members("in_list"), [str(target)])
+        self.assertEqual(reopened.favorites(), [str(target)])
+        reopened.set_favorite([target], False)
+        self.assertEqual(reopened.files(), [(str(target), self.shelf)])
         reopened.hide_recent()
         self.assertEqual(reopened.recents(), [])
         self.assertEqual(self.db.execute("SELECT page FROM recent").fetchone(), (8,))
         reopened.forget([target])
-        self.assertEqual(reopened.members("in_list"), [])
+        self.assertEqual(reopened.favorites(), [])
         self.assertEqual(reopened.files(), [])
         self.assertTrue(target.is_file())
         reopened.add([target])
@@ -102,8 +100,20 @@ class CentralizationTests(unittest.TestCase):
         migrated = Catalog(self.db)
         self.assertEqual(migrated.files(), [("test.cbz", "Serie 1")])
         self.assertEqual(migrated.recents(), [("test.cbz", 7)])
-        self.assertEqual(migrated.members("favorite"), [])
-        self.assertEqual(migrated.members("in_list"), [])
+        self.assertEqual(migrated.favorites(), [])
+
+    def test_previous_list_and_favorites_remain_in_collection(self):
+        listed = self.add_book("listed", self.shelf)
+        favorite = self.add_book("favorite", self.shelf)
+        with self.db:
+            self.db.execute("ALTER TABLE library_files ADD COLUMN in_list INTEGER DEFAULT 0")
+            self.db.execute("UPDATE library_files SET in_list=1 WHERE path=?", (str(listed),))
+            self.db.execute("UPDATE library_files SET favorite=1 WHERE path=?", (str(favorite),))
+        migrated = Catalog(self.db)
+        self.assertEqual(
+            set(migrated.files()), {(str(listed), self.shelf), (str(favorite), self.shelf)}
+        )
+        self.assertEqual(migrated.favorites(), [str(favorite)])
 
     def test_destination_created_after_preview(self):
         source = self.add_book("original", self.shelf)
