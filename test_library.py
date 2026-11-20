@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from PySide6.QtCore import QSettings
+from PySide6.QtCore import QEvent, QSettings
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -66,6 +66,41 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.window.favorites.model.item(0).data(), str(books[2]))
         tabs.setCurrentWidget(collection)
         self.assertEqual(collection.model.rowCount(), 3)
+
+    def test_visual_states_and_compact_shelf(self):
+        w = self.window
+        book = self.root / "Libro.cbz"
+        book.touch()
+        w.catalog.add([book])
+        w.collection.reload()
+        w.show()
+        w.resize(760, 440)
+        self.app.processEvents()
+        collection = w.collection
+        collection.view.setCurrentIndex(2)
+        self.app.processEvents()
+        self.assertTrue(w.collection_header.compact)
+        self.assertLessEqual(
+            collection.icons.gridSize().height(), collection.icons.viewport().height()
+        )
+        self.assertFalse(collection.manage.isEnabled())
+        collection.icons.selectAll()
+        self.assertTrue(collection.manage.isEnabled())
+        control = w.manga
+
+        def appearance():
+            return control.icon().pixmap(18, 18).toImage()
+
+        QApplication.sendEvent(control, QEvent(QEvent.Leave))
+        idle = appearance()
+        QApplication.sendEvent(control, QEvent(QEvent.Enter))
+        hover = appearance()
+        control.setChecked(True)
+        active = appearance()
+        control.setEnabled(False)
+        self.assertNotEqual(idle, hover)
+        self.assertNotEqual(hover, active)
+        self.assertNotEqual(active, appearance())
 
     def test_manage_scenes_and_seen(self):
         w = self.window

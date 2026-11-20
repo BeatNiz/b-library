@@ -3,38 +3,133 @@
 import ctypes
 import sys
 from pathlib import Path
+from functools import lru_cache
+from xml.etree import ElementTree
 
-from PySide6.QtCore import Qt, QEvent, QObject
-from PySide6.QtGui import QColor, QIcon, QPalette
+from PySide6.QtCore import Qt, QEvent, QObject, QSize
+from PySide6.QtGui import QColor, QIcon, QPalette, QPainter, QPixmap
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QApplication, QWidget
 
 ASSETS = Path(__file__).resolve().parent / "assets"
+
+
+# One 24-unit outline per action. Render the same silhouette for every interaction state.
+@lru_cache(maxsize=1)
+def outlines():
+    return {
+        p.attrib["id"]: p.attrib["d"]
+        for p in ElementTree.parse(ASSETS / "controls.svg")
+        .getroot()
+        .iter("{http://www.w3.org/2000/svg}path")
+    }
+
+
+@lru_cache(maxsize=None)
+def glyph(name, tone="idle"):
+    colors = {
+        "idle": "#e1d4be",
+        "hover": "#fff2d7",
+        "active": "#ffbc79",
+        "disabled": "#858c97",
+        "ink": "#241c19",
+    }
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="{outlines()[name]}" fill="none" stroke="{colors[tone]}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    pm = QPixmap(80, 80)
+    pm.fill(Qt.transparent)
+    painter = QPainter(pm)
+    QSvgRenderer(svg.encode()).render(painter)
+    painter.end()
+    icon = QIcon()
+    for mode in (QIcon.Normal, QIcon.Active, QIcon.Selected, QIcon.Disabled):
+        icon.addPixmap(pm, mode)
+    return icon
+
+
+class ButtonGlyph(QObject):
+    def __init__(self, button, name):
+        super().__init__(button)
+        self.button, self.name = button, name
+        self.hover = False
+        self.pressed = False
+        button.setIconSize(QSize(17, 17))
+        button.setCursor(Qt.PointingHandCursor)
+        button.installEventFilter(self)
+        button.toggled.connect(self.refresh)
+        button.pressed.connect(self.press)
+        button.released.connect(self.release)
+        self.refresh()
+
+    def press(self):
+        self.pressed = True
+        self.refresh()
+
+    def release(self):
+        self.pressed = False
+        self.refresh()
+
+    def refresh(self, *_):
+        if not self.button.isEnabled():
+            tone = "disabled"
+        elif self.button.objectName() == "primary":
+            tone = "ink"
+        elif self.pressed or self.button.isChecked():
+            tone = "active"
+        else:
+            tone = "hover" if self.hover else "idle"
+        self.button.setIcon(glyph(self.name, tone))
+
+    def eventFilter(self, obj, event):
+        kind = event.type()
+        if kind in (QEvent.Enter, QEvent.Leave, QEvent.EnabledChange):
+            if kind != QEvent.EnabledChange:
+                self.hover = kind == QEvent.Enter
+            self.refresh()
+        return False
+
+
 STYLE = """
-QWidget { color:#eeeada; font-family:'Segoe UI'; font-size:10pt; }
-QTabWidget::pane {border:1px solid #34484b;background:#0e171b;}
-QTabBar::tab {background:#19282c;color:#c3d1c6;padding:7px 14px;}
-QTabBar::tab:selected {background:#314746;color:#fff0cf;border-bottom:2px solid #bdcda5;}
-QMainWindow, QDialog, QMessageBox, QFileDialog, QWidget#body {background:#0e171b;}
-QFrame#bar, QFrame#panel {background:#19282c; border:1px solid #34484b; border-radius:7px;}
-QLabel { background:transparent; }
-QLabel#brand {font-size:15pt;font-weight:700;color:#e7d9b4;}
-QLabel#section {font-size:13pt;font-weight:600;color:#dfcfab;}
-QLabel#title {font: bold 32pt Georgia;color:#fff0c8;}
-QPushButton,QToolButton,QComboBox,QSpinBox {background:#283b3d;border:1px solid #405659;border-radius:5px;padding:5px 9px;}
-QPushButton:hover,QToolButton:hover,QComboBox:hover {background:#384d4c;border-color:#869b86;}
-QPushButton:checked,QPushButton#primary {background:#c4d8b6;color:#132124;border-color:#c4d8b6;}
-QPushButton:disabled {color:#718483;background:#1c2a2d;}
-QPushButton:focus,QLineEdit:focus,QComboBox:focus {border-color:#cbad78;}
-QPushButton#card {text-align:left;padding:8px;background:#1b2a30;}
-QLineEdit,QPlainTextEdit,QTreeView,QListView {background:#132125;border:1px solid #3e5052;border-radius:5px;padding:4px;selection-background-color:#51695e;selection-color:#fff3d6;}
-QHeaderView::section {background:#26383c;color:#d4dfc7;border:0;padding:5px;text-align:left;}
-QMenu,QComboBox QAbstractItemView,QToolTip {background:#1e3034;color:#f0eddb;border:1px solid #536965;}
-QMenu::item {padding:6px 18px;} QMenu::item:selected {background:#49615b;}
-QScrollArea {background:#0d1418;border:0;}
-QScrollBar:vertical {background:#122024;width:12px;} QScrollBar:horizontal {background:#122024;height:12px;}
-QScrollBar::handle {background:#49615e;border-radius:4px;min-height:18px;min-width:18px;}
+QWidget { color:#eee9df; font-family:'Segoe UI'; font-size:10pt; }
+QMainWindow,QDialog,QMessageBox,QFileDialog,QWidget#body {background:#10151c;}
+QFrame#bar {background:#191f28;border:1px solid #303841;border-radius:10px;}
+QFrame#panel,QWidget#folders {background:#1a2029;border:1px solid #323b46;border-radius:9px;}
+QLabel {background:transparent;}
+QLabel#brand {font-family:'Segoe UI';font-size:17pt;font-weight:700;color:#fff0d6;}
+QLabel#section {font-size:14pt;font-weight:600;color:#f3e6ce;}
+QLabel#caption {font-size:9pt;color:#b5babf;}
+QLabel#title {font:bold 31pt Georgia;color:#fff0d7;}
+QTabWidget::pane {border:0;background:#10151c;}
+QTabBar {background:transparent;}
+QTabBar::tab {background:transparent;color:#bcc2cb;border:0;border-bottom:2px solid #313943;padding:9px 17px;margin-right:4px;}
+QTabBar::tab:hover {background:#232b35;color:#fff0d7;}
+QTabBar::tab:selected {background:#242830;color:#ffe3bb;border-bottom:3px solid #eda66c;}
+QPushButton,QToolButton,QComboBox,QSpinBox {background:#252d37;color:#e7e5df;border:1px solid #48525c;border-radius:6px;padding:5px 10px;min-height:19px;}
+QPushButton:hover,QToolButton:hover,QComboBox:hover {background:#333c47;border-color:#a09683;color:#fff5df;}
+QPushButton:checked,QPushButton:pressed {background:#42342b;border-color:#d89c69;color:#ffe1b6;}
+QPushButton:checked:hover {background:#514034;}
+QPushButton#primary {background:#ebad76;color:#211a17;border-color:#ebad76;font-weight:600;}
+QPushButton#primary:hover {background:#ffca91;border-color:#ffdaa8;}
+QPushButton#primary:pressed {background:#cf8f59;}
+QPushButton:disabled,QComboBox:disabled {background:#1b2129;color:#89909a;border-color:#323b44;}
+QPushButton:focus,QComboBox:focus,QLineEdit:focus,QTreeView:focus,QListView:focus,QTabBar::tab:focus {border-color:#f5bd85;}
+QPushButton#primary:focus {border:2px solid #fff4df;padding:4px 9px;}
+QLineEdit,QPlainTextEdit,QTreeView,QListView {background:#151b23;border:1px solid #343e49;border-radius:7px;padding:4px;selection-background-color:#514034;selection-color:#fff1dc;}
+QLineEdit {padding:6px 9px;}
+QTreeView::item,QListWidget::item {padding:4px 2px;min-height:20px;}
+QTreeView::item:hover,QListView::item:hover {background:#29343e;}
+QTreeView::item:selected,QListView::item:selected {background:#4b3a2f;color:#ffe1b8;}
+QTreeWidget#folderTree {border:none;background:transparent;padding:0;}
+QHeaderView::section {background:#202732;color:#bdc6ce;border:0;border-bottom:1px solid #35404a;padding:6px;font-weight:600;}
+QMenu,QComboBox QAbstractItemView,QToolTip {background:#222a34;color:#eee9df;border:1px solid #535b62;padding:4px;}
+QMenu::item {padding:7px 18px;} QMenu::item:selected {background:#504031;color:#ffe5c1;}
+QMenu::item:disabled {color:#878d94;} QMenu::separator {height:1px;background:#3c454d;margin:4px 8px;}
+QScrollArea {background:#090d12;border:0;}
+QScrollBar:vertical {background:#151b22;width:10px;} QScrollBar:horizontal {background:#151b22;height:10px;}
+QScrollBar::handle {background:#4d5962;border-radius:4px;min-height:18px;min-width:18px;}
+QScrollBar::handle:hover {background:#767c7c;}
 QScrollBar::add-line,QScrollBar::sub-line {width:0;height:0;}
-QProgressBar {background:#253638;border:0;max-height:3px;} QProgressBar::chunk {background:#bdcda5;}
+QSplitter::handle {background:#10151c;}
+QProgressBar {background:#29313a;border:0;max-height:4px;} QProgressBar::chunk {background:#edac73;}
 """
 
 
@@ -48,7 +143,7 @@ class WindowChrome(QObject):
             and obj.windowType() in (Qt.Window, Qt.Dialog, Qt.Sheet)
         ):
             hwnd = ctypes.c_void_p(int(obj.winId()))
-            for attribute, value in ((20, 1), (35, 0x292018), (36, 0xB4D9E7)):
+            for attribute, value in ((20, 1), (35, 0x1C1510), (36, 0xB4D9E7)):
                 color = ctypes.c_uint(value)
                 ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(color), 4)
         return False
@@ -58,14 +153,14 @@ def apply_theme(app: QApplication):
     app.setStyle("Fusion")
     palette = QPalette()
     for role, color in (
-        ("Window", "#0e171b"),
+        ("Window", "#10151c"),
         ("WindowText", "#eeeada"),
-        ("Base", "#132125"),
-        ("AlternateBase", "#1e3034"),
+        ("Base", "#151b23"),
+        ("AlternateBase", "#1d242d"),
         ("Text", "#eeeada"),
-        ("Button", "#283b3d"),
+        ("Button", "#252d37"),
         ("ButtonText", "#eeeada"),
-        ("Highlight", "#51695e"),
+        ("Highlight", "#504031"),
         ("HighlightedText", "#fff3d6"),
     ):
         palette.setColor(getattr(QPalette.ColorRole, role), QColor(color))

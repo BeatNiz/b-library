@@ -2,11 +2,13 @@
 
 Lector de PDF y cómics CBR/CBZ para Windows. Abre el ejecutable y arrastra un libro a la ventana, o pulsa **Abrir…**. La biblioteca abre en **Mi colección**. Desde el lector puedes volver con **Biblioteca**.
 
-El tema **Astro Skull** combina una portada ilustrada de ciencia ficción, un emblema orbital y controles verde pátina. **Escenas y vistos** reúne los marcadores de todos tus libros y el historial de lectura. Haz clic en una escena para abrir su página. **Ctrl+F** enfoca la búsqueda de escenas de la biblioteca o del libro abierto.
+El tema **Astro Skull** combina una portada ilustrada de ciencia ficción, un emblema orbital y controles de alto contraste en tonos de tinta y ámbar. **Escenas y vistos** reúne los marcadores de todos tus libros y el historial de lectura. Haz clic en una escena para abrir su página. **Ctrl+F** enfoca la búsqueda de escenas de la biblioteca o del libro abierto.
 
 Al crear o editar un marcador, puedes añadir varias etiquetas separadas por comas (por ejemplo, *Batalla, Favoritos*). En la biblioteca, el selector **Todas las etiquetas** permite elegir una etiqueta de cualquier cómic. En el panel de marcadores solo aparecen las del archivo abierto. El filtro funciona por sí solo, incluso con escenas sin nombre, y se puede combinar con la búsqueda por nombre. Vuelve a **Todas las etiquetas** para quitar el filtro.
 
 La interfaz está hecha con PySide6 (Qt Widgets). Astro Skull se aplica a la biblioteca, el lector, los menús y los diálogos. En Windows 11, la barra de título nativa usa la paleta del lector.
+
+Las vistas de portadas muestran el formato y la última página leída. La selección lleva un contorno ámbar y una marca de verificación. **Continuar leyendo** en la cabecera abre el último libro en su página guardada. En una ventana baja, la cabecera se compacta para dejar espacio a las portadas.
 
 ## Organizar y centralizar
 
@@ -43,7 +45,7 @@ Con **Manga** activo, ← avanza y → retrocede. En doble página, la página 2
 
 En **Marcadores**, pulsa **Marcar pág.** para guardarla o **Quitar pág.** para retirarla. Al guardar, puedes escribir un nombre de escena o dejarlo vacío. La lista muestra el nombre junto a la página. Un clic sobre el marcador te lleva a ella. Para renombrarlo, selecciónalo y pulsa **Editar marcador…** o **F2** con la lista enfocada. Si borras el nombre y guardas, el marcador vuelve a mostrarse por número de página. Escribe parte del nombre en **Buscar por nombre** para filtrar mientras escribes. La búsqueda admite mayúsculas y nombres sin tildes. Haz clic en un resultado para volver a la escena o pulsa **×** para ver todos los marcadores. En doble página puedes marcar cada lado por separado; las etiquetas izquierda y derecha siguen el orden visual del modo manga. Los marcadores se conservan al cerrar y se recuperan al abrir el mismo archivo desde su ubicación.
 
-El indicador verde pátina muestra el avance por el libro. F11 oculta la cabecera para dejar más espacio a la página. Una caché de hasta ocho vistas y 64 MiB por libro agiliza el regreso a páginas ya renderizadas.
+El indicador ámbar muestra el avance por el libro. F11 oculta la cabecera para dejar más espacio a la página. Una caché de hasta ocho vistas y 64 MiB por libro agiliza el regreso a páginas ya renderizadas.
 
 El zoom se aplica sobre el ajuste elegido. En los cómics se ordenan las imágenes por nombre y número para que la página 2 aparezca antes que la 10. Admite JPEG, PNG, WebP, BMP, TIFF y GIF. El historial se guarda en `%LOCALAPPDATA%\B-Reader`.
 

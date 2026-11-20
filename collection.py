@@ -1,8 +1,20 @@
 from pathlib import Path
 import sqlite3
 
-from PySide6.QtCore import Qt, QSize, QSettings, QThread, Signal, QTimer
-from PySide6.QtGui import QStandardItemModel, QStandardItem, QIcon, QImage, QPixmap
+from PySide6.QtCore import Qt, QRect, QSize, QSettings, QThread, Signal, QTimer
+from PySide6.QtGui import (
+    QStandardItemModel,
+    QStandardItem,
+    QIcon,
+    QImage,
+    QPixmap,
+    QColor,
+    QFont,
+    QPainter,
+    QPen,
+    QTextLayout,
+    QTextOption,
+)
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
@@ -27,13 +39,118 @@ from PySide6.QtWidgets import (
     QProgressDialog,
     QStyle,
     QHeaderView,
+    QStyledItemDelegate,
+    QSizePolicy,
 )
 
+from theme import ButtonGlyph, glyph
 from books import Book
 from catalog import Catalog, FORMATS, folder_name
 
 VIEWS = ("Lista", "Detalles", "Íconos grandes", "Íconos medianos", "Íconos pequeños")
-SIZES = (128, 80, 40)
+CARD_SIZES = (QSize(178, 262), QSize(138, 189), QSize(110, 148))
+COVER_READY = Qt.UserRole + 3
+LAST_PAGE = Qt.UserRole + 4
+
+
+class CoverView(QListView):
+    def __init__(self):
+        super().__init__()
+        self.preferred_grid = QSize()
+
+    def fit_grid(self):
+        grid = QSize(self.preferred_grid)
+        if grid.isValid() and self.viewport().height() > 0:
+            grid.setHeight(min(grid.height(), max(128, self.viewport().height() - 8)))
+        if self.gridSize() != grid:
+            self.setGridSize(grid)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_grid()
+
+
+class CoverDelegate(QStyledItemDelegate):
+    def sizeHint(self, option, index):
+        view = self.parent()
+        if view.viewMode() == QListView.IconMode:
+            return view.gridSize()
+        return super().sizeHint(option, index)
+
+    def paint(self, painter, option, index):
+        if self.parent().viewMode() != QListView.IconMode:
+            return super().paint(painter, option, index)
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform)
+        card = option.rect.adjusted(5, 5, -5, -5)
+        selected = bool(option.state & QStyle.State_Selected)
+        hovered = bool(option.state & QStyle.State_MouseOver)
+        focused = bool(option.state & QStyle.State_HasFocus)
+        border = "#ffca91" if selected or focused else "#939caa" if hovered else "#36404b"
+        painter.setPen(QPen(QColor(border), 2 if selected or focused else 1))
+        painter.setBrush(QColor("#332c29" if selected else "#28303a" if hovered else "#202731"))
+        painter.drawRoundedRect(card, 8, 8)
+        fm = option.fontMetrics
+        text_height = fm.height()
+        well = card.adjusted(6, 6, -6, -(3 * text_height + 10))
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#10151c"))
+        painter.drawRoundedRect(well, 5, 5)
+        icon = index.data(Qt.DecorationRole)
+        if index.data(COVER_READY):
+            icon.paint(painter, well.adjusted(2, 2, -2, -2), Qt.AlignCenter)
+        else:
+            rect = QRect(0, 0, 36, 36)
+            rect.moveCenter(well.center())
+            glyph("book").paint(painter, rect)
+        if selected:
+            badge = QRect(well.right() - 20, well.top() + 3, 18, 18)
+            painter.setBrush(QColor("#efb278"))
+            painter.drawEllipse(badge)
+            glyph("check", "ink").paint(painter, badge.adjusted(2, 2, -2, -2))
+
+        text_box = card.adjusted(9, 0, -9, 0)
+        text_box.setTop(well.bottom() + 4)
+        title = index.data()
+        painter.setFont(option.font)
+        painter.setPen(QColor("#fff1dc"))
+        wrap = QTextOption()
+        wrap.setWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        layout = QTextLayout(title, option.font)
+        layout.setTextOption(wrap)
+        layout.beginLayout()
+        line = layout.createLine()
+        if line.isValid():
+            line.setLineWidth(text_box.width())
+            end = line.textLength()
+            for n, part in enumerate((title[:end].rstrip(), title[end:].lstrip())):
+                rect = QRect(
+                    text_box.left(), text_box.top() + n * text_height, text_box.width(), text_height
+                )
+                painter.drawText(
+                    rect,
+                    Qt.AlignLeft | Qt.AlignVCenter,
+                    fm.elidedText(part, Qt.ElideRight, rect.width()),
+                )
+        layout.endLayout()
+        meta = index.siblingAtColumn(1).data()
+        page = index.data(LAST_PAGE)
+        if page is not None:
+            meta += f"  ·  Pág. {page + 1}"
+        small = QFont(option.font)
+        small.setPointSizeF(max(8, small.pointSizeF() - 1))
+        painter.setFont(small)
+        painter.setPen(QColor("#e4b78d" if page is not None else "#b3c0ce"))
+        meta_rect = QRect(
+            text_box.left(), card.bottom() - text_height - 4, text_box.width(), text_height
+        )
+        painter.drawText(
+            meta_rect,
+            Qt.AlignLeft | Qt.AlignVCenter,
+            painter.fontMetrics().elidedText(meta, Qt.ElideRight, meta_rect.width()),
+        )
+        painter.restore()
 
 
 class MoveJob(QThread):
@@ -76,36 +193,65 @@ class Collection(QWidget):
         self.settings = QSettings("BeatNiz", "B-Reader")
         self.cover_cache = {}
         layout = QVBoxLayout(self)
-        bar = QHBoxLayout()
-        layout.addLayout(bar)
+        layout.setContentsMargins(0, 10, 0, 0)
+        layout.setSpacing(10)
+        split = QSplitter()
+        split.setHandleWidth(10)
+        layout.addWidget(split, 1)
+        folders = QWidget()
+        folders.setObjectName("folders")
+        sidebar = QVBoxLayout(folders)
+        sidebar.setContentsMargins(12, 12, 12, 12)
+        heading = QLabel("Carpetas")
+        heading.setObjectName("section")
+        sidebar.addWidget(heading)
+        self.tree = QTreeWidget()
+        self.tree.setObjectName("folderTree")
+        self.tree.setHeaderHidden(True)
+        self.tree.setIndentation(13)
+        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.tree.customContextMenuRequested.connect(self.folder_menu)
+        sidebar.addWidget(self.tree, 1)
         self.new_shelf = QPushButton("Nueva carpeta…")
+        ButtonGlyph(self.new_shelf, "new-folder")
         self.new_shelf.clicked.connect(self.new_folder)
-        bar.addWidget(self.new_shelf)
+        sidebar.addWidget(self.new_shelf)
+        split.addWidget(folders)
+        folders.setVisible(not favorites)
+        shelf = QWidget()
+        content = QVBoxLayout(shelf)
+        content.setContentsMargins(0, 0, 0, 0)
+        split.addWidget(shelf)
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
+        split.setSizes([198, 800])
+        bar = QHBoxLayout()
+        content.addLayout(bar)
+        self.heading = QLabel()
+        self.heading.setObjectName("section")
+        self.heading.setMinimumWidth(25)
+        self.heading.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        bar.addWidget(self.heading, 1)
         self.manage = QPushButton("Gestionar")
+        ButtonGlyph(self.manage, "manage")
+        self.manage.setToolTip("Selecciona uno o más títulos para gestionarlos")
         self.actions = QMenu(self.manage)
         self.actions.aboutToShow.connect(lambda: self.fill_actions(self.actions))
         self.manage.setMenu(self.actions)
         bar.addWidget(self.manage)
-        bar.addStretch()
         self.view = QComboBox()
-        self.view.addItems(VIEWS)
-        self.view.setCurrentText(self.settings.value(self.view_key, "Detalles"))
+        self.view.setAccessibleName("Vista de la colección")
+        for name, symbol in zip(VIEWS, ("list", "details", "grid", "grid", "grid")):
+            self.view.addItem(glyph(symbol), name)
+        self.view.setCurrentText(self.settings.value(self.view_key, "Íconos grandes"))
         bar.addWidget(self.view)
-        split = QSplitter()
-        layout.addWidget(split, 1)
-        self.tree = QTreeWidget()
-        self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
-        self.tree.customContextMenuRequested.connect(self.folder_menu)
-        self.tree.setHeaderLabel("Biblioteca")
-        split.addWidget(self.tree)
-        self.tree.setVisible(not favorites)
-        self.new_shelf.setVisible(not favorites)
         self.stack = QStackedWidget()
-        split.addWidget(self.stack)
-        split.setSizes([215, 680])
+        content.addWidget(self.stack, 1)
         self.details = QTreeView()
         self.details.setRootIsDecorated(False)
-        self.icons = QListView()
+        self.icons = CoverView()
+        self.icons.setMouseTracking(True)
+        self.icons.setItemDelegate(CoverDelegate(self.icons))
         self.icons.setResizeMode(QListView.Adjust)
         self.icons.setMovement(QListView.Static)
         self.icons.setWordWrap(True)
@@ -118,12 +264,19 @@ class Collection(QWidget):
             widget.customContextMenuRequested.connect(
                 lambda point, view=widget: self.file_menu(view, point)
             )
-            widget.doubleClicked.connect(
+            widget.activated.connect(
                 lambda idx: self.opened.emit(self.model.item(idx.row(), 0).data())
             )
             self.stack.addWidget(widget)
+            widget.selectionModel().selectionChanged.connect(self.sync_selection)
+        self.empty = QLabel()
+        self.empty.setAlignment(Qt.AlignCenter)
+        self.empty.setWordWrap(True)
+        self.empty.setObjectName("caption")
+        self.stack.addWidget(self.empty)
         self.status = QLabel()
-        layout.addWidget(self.status)
+        self.status.setObjectName("caption")
+        content.addWidget(self.status)
         self.timer = QTimer(self, singleShot=True)
         self.timer.timeout.connect(self.load_cover)
         self.icons.verticalScrollBar().valueChanged.connect(lambda: self.timer.start(80))
@@ -147,11 +300,13 @@ class Collection(QWidget):
         self.tree.blockSignals(True)
         self.tree.clear()
         root = QTreeWidgetItem(self.tree, ["Todos los archivos"])
+        root.setIcon(0, glyph("library", "active"))
         root.setData(0, Qt.UserRole, "")
         nodes = {"": root}
         for shelf in self.catalog.shelves()[1:]:
             parent, _, leaf = shelf.rpartition("/")
             item = QTreeWidgetItem(nodes[parent], [leaf])
+            item.setIcon(0, glyph("folder"))
             item.setData(0, Qt.UserRole, shelf)
             nodes[shelf] = item
         self.tree.setCurrentItem(nodes.get(self.group, root))
@@ -174,34 +329,44 @@ class Collection(QWidget):
             else [p for p, folder in self.catalog.files() if not self.group or folder == self.group]
         )
         rows = sorted(map(Path, paths), key=lambda p: (p.name.casefold(), str(p).casefold()))
-        icon = self.style().standardIcon(QStyle.SP_FileIcon)
+        icon = glyph("book")
+        progress = dict(self.catalog.db.execute("SELECT path,page FROM recent"))
         for path in rows:
             name = QStandardItem(icon, path.stem)
             name.setData(str(path))
             name.setToolTip(str(path))
+            name.setData(progress.get(str(path)), LAST_PAGE)
             self.model.appendRow(
                 [name, QStandardItem(path.suffix[1:].upper()), QStandardItem(str(path.parent))]
             )
         self.details.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.details.setColumnWidth(1, 75)
         self.details.setColumnWidth(2, 230)
-        title = "Favoritos" if self.favorites else self.group or "Mi colección"
-        self.status.setText(
-            "En Mi colección, selecciona un título y elige Gestionar → Añadir a Favoritos."
-            if self.favorites and not rows
-            else f"{title}   ·   {len(rows)} archivos"
+        self.heading.setText(
+            "Favoritos" if self.favorites else self.group.rpartition("/")[2] or "Todos los archivos"
         )
-        self.timer.start(30)
+        self.heading.setToolTip(self.group or self.heading.text())
+        self.empty.setText(
+            "Añade títulos desde Mi colección con Gestionar → Añadir a Favoritos."
+            if self.favorites
+            else "Importa archivos o una carpeta para añadir títulos aquí."
+        )
+        self.manage.setEnabled(False)
+        self.status.setText(f"{len(rows)} {'título' if len(rows)==1 else 'títulos'}")
+        self.set_view()
 
     def set_view(self, *_):
         index = self.view.currentIndex()
         self.settings.setValue(self.view_key, self.view.currentText())
-        self.stack.setCurrentWidget(self.details if index == 1 else self.icons)
+        self.stack.setCurrentWidget(
+            (self.details if index == 1 else self.icons) if self.model.rowCount() else self.empty
+        )
         self.icons.setViewMode(QListView.IconMode if index >= 2 else QListView.ListMode)
         self.icons.setMovement(QListView.Static)
-        size = SIZES[index - 2] if index >= 2 else 20
-        self.icons.setIconSize(QSize(size, size))
-        self.icons.setGridSize(QSize(size + 60, size + 54) if index >= 2 else QSize())
+        self.icons.setIconSize(QSize(20, 20))
+        self.icons.preferred_grid = CARD_SIZES[index - 2] if index >= 2 else QSize()
+        self.icons.fit_grid()
+        self.sync_selection()
         self.timer.start(20)
 
     def load_cover(self):
@@ -221,7 +386,7 @@ class Collection(QWidget):
                 if key not in self.cover_cache:
                     book = Book(path)
                     try:
-                        img = book.render(0, 128, 128, False, 1).convert("RGBA")
+                        img = book.render(0, 300, 370, False, 1).convert("RGBA")
                         pm = QPixmap.fromImage(
                             QImage(
                                 img.tobytes(),
@@ -237,6 +402,7 @@ class Collection(QWidget):
                         self.cover_cache.pop(next(iter(self.cover_cache)))
                     self.cover_cache[key] = QIcon(pm)
                 item.setIcon(self.cover_cache[key])
+                item.setData(True, COVER_READY)
             except Exception:
                 pass
             self.timer.start(15)
@@ -246,8 +412,14 @@ class Collection(QWidget):
         super().showEvent(event)
         self.timer.start(50)
 
+    def sync_selection(self, *_):
+        self.manage.setEnabled(bool(self.selected()))
+
     def selected(self):
-        sm = self.stack.currentWidget().selectionModel()
+        view = self.stack.currentWidget()
+        if view not in (self.icons, self.details):
+            return []
+        sm = view.selectionModel()
         return [
             self.model.item(row).data()
             for row in sorted({idx.row() for idx in sm.selectedIndexes()})

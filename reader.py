@@ -5,8 +5,19 @@ import sys
 import unicodedata
 from pathlib import Path
 
-from PySide6.QtCore import QEvent, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QIcon, QImage, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtCore import QRectF, QEvent, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import (
+    QColor,
+    QLinearGradient,
+    QPainterPath,
+    QPen,
+    QIcon,
+    QImage,
+    QKeySequence,
+    QPainter,
+    QPixmap,
+    QShortcut,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -16,6 +27,7 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QFrame,
     QHBoxLayout,
+    QGridLayout,
     QHeaderView,
     QInputDialog,
     QLabel,
@@ -40,7 +52,7 @@ from PySide6.QtWidgets import (
 from books import Book
 from catalog import Catalog
 from collection import Collection
-from theme import ASSETS, apply_theme
+from theme import ASSETS, ButtonGlyph, apply_theme, glyph
 
 
 def folded(text):
@@ -74,11 +86,13 @@ def label(text, role=""):
     return w
 
 
-def button(text, action, role="", toggle=False):
+def button(text, action, role="", toggle=False, symbol=None):
     w = QPushButton(text)
     w.setObjectName(role)
     w.setCheckable(toggle)
     w.setCursor(Qt.PointingHandCursor)
+    if symbol:
+        ButtonGlyph(w, symbol)
     w.clicked.connect(lambda: action())
     return w
 
@@ -100,31 +114,74 @@ def clear_layout(layout):
 
 
 class Hero(QFrame):
-    def __init__(
-        self,
-        action,
-        *,
-        title="Biblioteca",
-        hint="Arrastra aquí un PDF, CBR o CBZ.",
-        action_text="Abrir archivo…",
-        folder_action=None,
-    ):
+    resumed = Signal(str)
+
+    def __init__(self, import_files, import_folder):
         super().__init__()
         self.art = QPixmap(str(ASSETS / "astro-skull.webp"))
-        self.setMinimumHeight(134)
-        self.setMaximumHeight(320)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 8, 12, 8)
-        layout.addStretch()
-        layout.addWidget(label(title, "title"))
-        layout.addWidget(label(hint))
-        actions = QHBoxLayout()
-        actions.addWidget(button(action_text, action, "primary"))
-        if folder_action:
-            actions.addWidget(button("Importar carpeta…", folder_action))
-        actions.addStretch()
-        layout.addLayout(actions)
-        layout.addStretch()
+        self.path = None
+        self.caption = ""
+        self.compact = None
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(24, 10, 16, 10)
+        self.grid.setVerticalSpacing(4)
+        self.title = label("Mi colección", "title")
+        self.hint = label("")
+        self.hint.setMinimumWidth(0)
+        self.actions = QWidget()
+        row = QHBoxLayout(self.actions)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.resume = button(
+            "Continuar leyendo", lambda: self.resumed.emit(self.path), "primary", symbol="resume"
+        )
+        row.addWidget(self.resume)
+        self.import_button = button("Importar archivos…", import_files, symbol="import")
+        row.addWidget(self.import_button)
+        row.addWidget(button("Importar carpeta…", import_folder, symbol="folder"))
+        row.addStretch()
+        self.set_compact(False)
+
+    def set_latest(self, recent):
+        self.path = recent[0] if recent else None
+        self.caption = (
+            f"{Path(self.path).stem}   ·   Pág. {recent[1]+1}"
+            if recent
+            else "Organiza tus PDF, CBR y CBZ en carpetas."
+        )
+        self.resume.setVisible(bool(recent))
+        self.resume.setToolTip(self.caption)
+        self.import_button.setObjectName("" if recent else "primary")
+        self.import_button.style().unpolish(self.import_button)
+        self.import_button.style().polish(self.import_button)
+        self.import_button.findChild(ButtonGlyph).refresh()
+        self.update_caption()
+
+    def set_compact(self, compact):
+        if self.compact == compact:
+            return
+        self.compact = compact
+        self.hint.setVisible(not compact)
+        self.title.setStyleSheet("font: bold 17pt Georgia;" if compact else "")
+        for w in (self.title, self.hint, self.actions):
+            self.grid.removeWidget(w)
+        self.grid.setRowStretch(0, 0 if compact else 1)
+        self.grid.setRowStretch(4, 0 if compact else 1)
+        self.grid.addWidget(self.title, 1, 0)
+        self.grid.addWidget(self.hint, 2, 0)
+        self.grid.addWidget(self.actions, 1 if compact else 3, 1 if compact else 0)
+        self.grid.setColumnStretch(0, 0 if compact else 1)
+        self.grid.setColumnStretch(1, 1 if compact else 0)
+        self.setFixedHeight(64 if compact else 158)
+        self.update_caption()
+
+    def update_caption(self):
+        width = max(200, int(self.width() * 0.55))
+        self.hint.setText(self.hint.fontMetrics().elidedText(self.caption, Qt.ElideMiddle, width))
+        self.hint.setToolTip(self.caption)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.update_caption()
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -139,7 +196,19 @@ class Hero(QFrame):
             height = round(source.width() / ratio)
             source.setTop(round((source.height() - height) * 0.42))
             source.setHeight(height)
+        painter.setRenderHint(QPainter.Antialiasing)
+        bounds = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        frame = QPainterPath()
+        frame.addRoundedRect(bounds, 12, 12)
+        painter.setClipPath(frame)
         painter.drawPixmap(self.rect(), self.art, source)
+        shade = QLinearGradient(0, 0, self.width() * 0.72, 0)
+        shade.setColorAt(0, QColor(14, 18, 25, 225))
+        shade.setColorAt(0.48, QColor(14, 18, 25, 174))
+        shade.setColorAt(1, QColor(14, 18, 25, 0))
+        painter.fillRect(self.rect(), shade)
+        painter.setPen(QPen(QColor("#494843"), 1))
+        painter.drawPath(frame)
 
 
 class Scenes(QFrame):
@@ -160,14 +229,16 @@ class Scenes(QFrame):
         if library:
             self.manage = QPushButton("Gestionar escenas")
             self.manage.setCheckable(True)
+            ButtonGlyph(self.manage, "manage")
             heading.addWidget(self.manage)
-            self.edit = button("Editar…", self.edit_selected)
-            self.delete = button("Eliminar…", self.delete_selected)
+            self.edit = button("Editar…", self.edit_selected, symbol="edit")
+            self.delete = button("Eliminar…", self.delete_selected, symbol="delete")
             heading.addWidget(self.edit)
             heading.addWidget(self.delete)
 
         filters = QHBoxLayout() if library else QVBoxLayout()
         self.query = QLineEdit()
+        self.query.addAction(glyph("search"), QLineEdit.LeadingPosition)
         self.query.setClearButtonEnabled(True)
         self.query.setPlaceholderText("Buscar por nombre…")
         self.tag = QComboBox()
@@ -315,18 +386,22 @@ class Reader(QMainWindow):
         root.setObjectName("body")
         self.setCentralWidget(root)
         main = QVBoxLayout(root)
+        main.setContentsMargins(14, 8, 14, 10)
+        main.setSpacing(8)
         self.bar, bar = surface(QHBoxLayout, "bar")
         mark = label("")
         mark.setPixmap(self.windowIcon().pixmap(34, 34))
         bar.addWidget(mark)
         bar.addWidget(label("B-Reader", "brand"))
-        self.pick_button = button("Abrir…", self.pick)
+        bar.addStretch()
+        self.pick_button = button("Abrir…", self.pick, symbol="open")
+        self.pick_button.setToolTip("Abrir un libro (Ctrl+O)")
         bar.addWidget(self.pick_button)
         self.transfer = QPushButton("Importar / Exportar")
+        ButtonGlyph(self.transfer, "transfer")
         bar.addWidget(self.transfer)
-        bar.addStretch()
-        self.home_button = button("Biblioteca", self.home)
-        self.full_button = button("Pantalla completa", self.fullscreen)
+        self.home_button = button("Biblioteca", self.home, symbol="library")
+        self.full_button = button("Pantalla completa", self.fullscreen, symbol="full")
         bar.addWidget(self.home_button)
         bar.addWidget(self.full_button)
         main.addWidget(self.bar)
@@ -336,23 +411,18 @@ class Reader(QMainWindow):
         self.tabs = QTabWidget()
         self.stack.addWidget(self.tabs)
         self.collection = Collection(self.catalog)
-        collection_header = Hero(
-            self.collection.import_files,
-            title="Mi colección",
-            hint="Organiza tus PDF, CBR y CBZ en carpetas.",
-            action_text="Importar archivos…",
-            folder_action=self.collection.import_folder,
-        )
-        collection_header.setFixedHeight(134)
-        self.collection.layout().insertWidget(0, collection_header)
+        self.collection_header = Hero(self.collection.import_files, self.collection.import_folder)
+        self.collection_header.resumed.connect(self.open_book)
+        self.collection.layout().insertWidget(0, self.collection_header)
         self.collection.opened.connect(self.open_book)
         self.collection.changed.connect(self.home)
-        self.tabs.addTab(self.collection, "Mi colección")
+        self.tabs.addTab(self.collection, glyph("library", "active"), "Mi colección")
         self.favorites = Collection(self.catalog, favorites=True)
         self.favorites.opened.connect(self.open_book)
         self.favorites.changed.connect(self.home)
-        self.tabs.addTab(self.favorites, "Favoritos")
-        self.tabs.addTab(self.library, "Escenas y vistos")
+        self.tabs.addTab(self.favorites, glyph("favorite"), "Favoritos")
+        self.tabs.addTab(self.library, glyph("scenes"), "Escenas y vistos")
+        self.tabs.setIconSize(QSize(18, 18))
         self.tabs.currentChanged.connect(self.library_tab_changed)
         self.transfer.setMenu(self.collection.menu(self.transfer))
         self.transfer.menu().aboutToShow.connect(
@@ -372,9 +442,9 @@ class Reader(QMainWindow):
         seen_layout.addLayout(bar)
         bar.addWidget(label("Vistos", "section"))
         bar.addStretch()
-        self.resume = button("Continuar leyendo", self.resume_seen)
-        self.remove_seen = button("Quitar de vistos", self.remove_selected_seen)
-        self.clear_seen = button("Vaciar historial…", self.clear_history)
+        self.resume = button("Continuar leyendo", self.resume_seen, symbol="resume")
+        self.remove_seen = button("Quitar de vistos", self.remove_selected_seen, symbol="remove")
+        self.clear_seen = button("Vaciar historial…", self.clear_history, symbol="delete")
         for control in (self.resume, self.remove_seen, self.clear_seen):
             bar.addWidget(control)
         self.seen = QTreeWidget()
@@ -415,13 +485,9 @@ class Reader(QMainWindow):
             ("Manga", self.set_mode),
             ("Marcadores", self.toggle_marks),
         ]
-        sheet = QPixmap(str(ASSETS / "reading-tools.png"))
         buttons = []
-        for i, (text, fn) in enumerate(controls):
-            b = button(text, fn, toggle=True)
-            icon = QIcon(sheet.copy(i * 24, 0, 24, 24))
-            icon.addPixmap(sheet.copy(i * 24, 24, 24, 24), QIcon.Normal, QIcon.On)
-            b.setIcon(icon)
+        for (text, fn), symbol in zip(controls, ("grid", "spread", "manga", "bookmark")):
+            b = button(text, fn, toggle=True, symbol=symbol)
             tools.addWidget(b)
             buttons.append(b)
         self.tb, self.double, self.manga, self.mb = buttons
@@ -457,7 +523,7 @@ class Reader(QMainWindow):
         self.marks = Scenes(False)
         panel.addWidget(self.marks, 1)
         self.marks.chosen.connect(lambda path, page: self.go(page, True))
-        panel.addWidget(button("Editar marcador…", self.edit_mark))
+        panel.addWidget(button("Editar marcador…", self.edit_mark, symbol="edit"))
         self.side.hide()
         body.addWidget(self.side)
         footer, foot = surface(QHBoxLayout)
@@ -471,7 +537,7 @@ class Reader(QMainWindow):
         self.percent = label("100 %")
         foot.addWidget(self.percent)
         foot.addWidget(button("+", lambda: self.magnify(1.25)))
-        self.fit = button("Ajustar al ancho", self.toggle_fit, toggle=True)
+        self.fit = button("Ajustar al ancho", self.toggle_fit, toggle=True, symbol="fit")
         foot.addWidget(self.fit)
         layout.addWidget(footer)
         self.progress = QProgressBar()
@@ -498,6 +564,8 @@ class Reader(QMainWindow):
         self.reload_seen()
 
     def library_tab_changed(self, index):
+        for i, symbol in enumerate(("library", "favorite", "scenes")):
+            self.tabs.setTabIcon(i, glyph(symbol, "active" if index == i else "idle"))
         tab = self.tabs.widget(index)
         if tab is self.collection:
             self.collection.group = ""
@@ -514,7 +582,9 @@ class Reader(QMainWindow):
 
     def reload_seen(self):
         self.seen.clear()
-        for path, page in self.catalog.recents():
+        recent = self.catalog.recents()
+        self.collection_header.set_latest(recent[0] if recent else None)
+        for path, page in recent:
             item = QTreeWidgetItem(self.seen, [Path(path).name, str(page + 1)])
             item.setData(0, Qt.UserRole, path)
             item.setToolTip(0, path)
@@ -751,6 +821,11 @@ class Reader(QMainWindow):
         self.zoom = max(0.25, min(4.0, self.zoom * factor))
         self.percent.setText(f"{self.zoom:.0%}")
         self.draw_timer.start(10)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, "collection_header"):
+            self.collection_header.set_compact(self.height() < 600)
 
     def eventFilter(self, obj, event):
         if self.book and obj in (self.view, self.view.viewport()):
