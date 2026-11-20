@@ -26,10 +26,41 @@ def search_text(text):
     return "".join(c for c in folded if not unicodedata.combining(c))
 
 
-class BookmarkNameDialog(simpledialog.Dialog):
-    def __init__(self, parent, page, name, title):
+def parse_tags(text):
+    tags = {}
+    for part in text.split(","):
+        label = " ".join(part.split())
+        if label:
+            tags.setdefault(search_text(label), label)
+    return tags
+
+
+class TagFilter(ttk.Combobox):
+    def __init__(self, parent, refresh):
+        super().__init__(parent, state="readonly", width=18, style="Tags.TCombobox")
+        self.bind("<<ComboboxSelected>>", lambda _: refresh())
+        self.bindtags(tuple(tag for tag in self.bindtags() if tag != str(self.winfo_toplevel())))
+        self.keys = [""]
+
+    def set_options(self, groups, reset=False):
+        previous = self.selected() if not reset else ""
+        labels = {}
+        for group in groups:
+            for key, label in group.items():
+                labels.setdefault(key, label)
+        self.keys = ["", *sorted(labels)]
+        self.configure(values=["Todas las etiquetas", *["# " + labels[k] for k in self.keys[1:]]])
+        self.current(self.keys.index(previous) if previous in labels else 0)
+
+    def selected(self):
+        return self.keys[max(0, self.current())]
+
+
+class BookmarkDialog(simpledialog.Dialog):
+    def __init__(self, parent, page, name, title, tags=""):
         self.page = page
         self.name = name
+        self.tags = tags
         super().__init__(parent, title=title)
 
     def body(self, frame):
@@ -44,6 +75,12 @@ class BookmarkNameDialog(simpledialog.Dialog):
         self.entry.pack(fill="x", ipady=5)
         self.entry.insert(0, self.name)
         self.entry.selection_range(0, "end")
+        tk.Label(frame, text="Etiquetas (separadas por comas)", bg=PANEL,
+                 fg=INK).pack(anchor="w", pady=(10, 3))
+        self.tag_entry = tk.Entry(frame, width=36, bg=SURFACE, fg=INK, insertbackground=INK,
+                                  selectbackground=ACCENT, selectforeground=PAPER, relief="flat")
+        self.tag_entry.pack(fill="x", ipady=5)
+        self.tag_entry.insert(0, self.tags)
         return self.entry
 
     def buttonbox(self):
@@ -57,7 +94,7 @@ class BookmarkNameDialog(simpledialog.Dialog):
         self.bind("<Escape>", self.cancel)
 
     def apply(self):
-        self.result = self.entry.get().strip()
+        self.result = self.entry.get().strip(), ", ".join(parse_tags(self.tag_entry.get()).values())
 
 
 class Reader(TkinterDnD.Tk):
@@ -92,9 +129,11 @@ class Reader(TkinterDnD.Tk):
                         "path TEXT NOT NULL, page INTEGER NOT NULL, PRIMARY KEY(path, page))")
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
-            columns = self.db.execute("PRAGMA table_info(bookmarks)")
-            if "name" not in {column[1] for column in columns}:
+            columns = {row[1] for row in self.db.execute("PRAGMA table_info(bookmarks)")}
+            if "name" not in columns:
                 self.db.execute("ALTER TABLE bookmarks ADD COLUMN name TEXT NOT NULL DEFAULT ''")
+            if "tags" not in columns:
+                self.db.execute("ALTER TABLE bookmarks ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
         self.iconbitmap(str(ASSETS / "reader.ico"))
         with Image.open(ASSETS / "mark.png") as mark:
             self.mark = ImageTk.PhotoImage(mark.resize((34, 34), Image.Resampling.LANCZOS))
@@ -155,9 +194,11 @@ class Reader(TkinterDnD.Tk):
         tk.Button(search_row, text="×", command=lambda: self.bookmark_query.set(""),
                   relief="flat", bg=SURFACE, fg=MUTED, activebackground=PANEL,
                   activeforeground=INK, cursor="hand2").pack(side="right")
+        self.comic_tags = TagFilter(self.bookmark_panel, self.filter_bookmarks)
+        self.comic_tags.pack(fill="x", pady=(4, 0))
         self.saved_label = self.label(self.bookmark_panel, "")
         self.saved_label.pack(anchor="w", pady=(12, 4))
-        self.rename_button = self.button(self.bookmark_panel, "Editar nombre…",
+        self.rename_button = self.button(self.bookmark_panel, "Editar marcador…",
                                          self.rename_bookmark, side="bottom")
         self.rename_button.pack_configure(fill="x", pady=(6, 0))
         listing = tk.Frame(self.bookmark_panel, bg=PANEL)
@@ -194,6 +235,12 @@ class Reader(TkinterDnD.Tk):
 
         style = ttk.Style(self)
         style.theme_use("clam")
+        style.map("Tags.TCombobox", fieldbackground=[("readonly", SURFACE)],
+                  foreground=[("readonly", INK)], selectbackground=[("readonly", SURFACE)],
+                  selectforeground=[("readonly", INK)])
+        style.configure("Tags.TCombobox", background=PANEL, arrowcolor=ACCENT, bordercolor=SURFACE)
+        self.option_add("*TCombobox*Listbox.background", SURFACE)
+        self.option_add("*TCombobox*Listbox.foreground", INK)
         style.configure("TScrollbar", background=SURFACE, troughcolor=PAPER,
                         bordercolor=PAPER, lightcolor=SURFACE, darkcolor=SURFACE,
                         arrowcolor=MUTED, arrowsize=12)
@@ -233,6 +280,8 @@ class Reader(TkinterDnD.Tk):
                                           if tag != str(self)))
         tk.Button(field, text="×", command=lambda: self.library_query.set(""), bg=SURFACE,
                   fg=MUTED, relief="flat", cursor="hand2").pack(side="right")
+        self.library_tags = TagFilter(field, self.filter_library)
+        self.library_tags.pack(side="right", padx=(2, 4))
         self.scene_panel = tk.Frame(self.shelf, bg=PAPER)
         self.scene_status = tk.Label(self.scene_panel, fg=MUTED, bg=PAPER)
         self.scene_status.pack(anchor="w")
@@ -242,10 +291,10 @@ class Reader(TkinterDnD.Tk):
                   foreground=[("selected", PAPER)])
         style.configure("Scenes.Treeview.Heading", background=SURFACE, foreground=INK,
                         relief="flat", font=("Segoe UI", 9, "bold"))
-        self.scenes = ttk.Treeview(self.scene_panel, columns=("scene", "book", "page"),
+        self.scenes = ttk.Treeview(self.scene_panel, columns=("scene", "book", "tags", "page"),
                                    show="headings", height=4, style="Scenes.Treeview",
                                    selectmode="browse", cursor="hand2")
-        for key, title, width in (("scene", "Escena", 240), ("book", "Cómic", 210), ("page", "Pág.", 56)):
+        for key, title, width in (("scene", "Escena", 240), ("book", "Cómic", 190), ("tags", "Etiquetas", 160), ("page", "Pág.", 56)):
             self.scenes.heading(key, text=title, anchor="w")
             self.scenes.column(key, width=width, minwidth=40, stretch=key != "page")
         scrollbar = ttk.Scrollbar(self.scene_panel, orient="vertical", command=self.scenes.yview)
@@ -304,10 +353,12 @@ class Reader(TkinterDnD.Tk):
                       activebackground=SURFACE, activeforeground=INK, pady=5,
                       cursor="hand2").pack(side="left", fill="x", expand=True)
 
-        rows = self.db.execute("SELECT path, page, name FROM bookmarks WHERE name <> '' "
+        rows = self.db.execute("SELECT path, page, name, tags FROM bookmarks WHERE name <> '' OR tags <> '' "
                                "ORDER BY name COLLATE NOCASE, path, page")
-        self.library_marks = [(path, page, name, search_text(name)) for path, page, name in rows]
-        paths = {path for path, _, _, _ in self.library_marks}
+        self.library_marks = [(path, page, name, search_text(name), parse_tags(tags))
+                              for path, page, name, tags in rows]
+        self.library_tags.set_options(row[4] for row in self.library_marks)
+        paths = {row[0] for row in self.library_marks}
         filenames = {}
         for path in paths:
             key = Path(path).name.casefold()
@@ -319,16 +370,18 @@ class Reader(TkinterDnD.Tk):
     def filter_library(self, *_):
         query = search_text(self.library_query.get().strip())
         self.scenes.delete(*self.scenes.get_children())
-        if not query:
+        tag = self.library_tags.selected()
+        if not query and not tag:
             self.scene_panel.pack_forget()
             self.recent_list.pack(fill="x", pady=(12, 0))
             return
         self.recent_list.pack_forget()
         self.scene_panel.pack(fill="x", pady=(8, 0))
         count = 0
-        for i, (path, page, name, folded) in enumerate(self.library_marks):
-            if query in folded:
-                self.scenes.insert("", "end", iid=str(i), values=(name, self.scene_books[path], page + 1))
+        for i, (path, page, name, folded, tags) in enumerate(self.library_marks):
+            if query in folded and (not tag or tag in tags):
+                self.scenes.insert("", "end", iid=str(i), values=(name or f"Página {page + 1}",
+                                   self.scene_books[path], ", ".join(tags.values()), page + 1))
                 count += 1
         self.scene_status.configure(text=f"Escenas encontradas: {count}" if count else "Sin coincidencias")
 
@@ -338,7 +391,7 @@ class Reader(TkinterDnD.Tk):
 
     def open_library_scene(self, row):
         if row:
-            path, page, _, _ = self.library_marks[int(row)]
+            path, page = self.library_marks[int(row)][:2]
             self.open_book(path, bookmark_page=page)
 
     def label(self, parent, text, size=10):
@@ -405,9 +458,14 @@ class Reader(TkinterDnD.Tk):
         self.go(self.index if bookmark_page is None else bookmark_page, bookmark=bookmark_page is not None)
 
     def load_bookmarks(self, reset_query=False):
-        rows = self.db.execute("SELECT page, name FROM bookmarks WHERE path=? AND page < ? ORDER BY page",
+        rows = self.db.execute("SELECT page, name, tags FROM bookmarks WHERE path=? AND page < ? ORDER BY page",
                                (str(self.book.path), self.book.count))
-        self.bookmark_names = dict(rows)
+        self.bookmark_names = {}
+        self.bookmark_tags = {}
+        for page, name, tags in rows:
+            self.bookmark_names[page] = name
+            self.bookmark_tags[page] = parse_tags(tags)
+        self.comic_tags.set_options(self.bookmark_tags.values(), reset=reset_query)
         if reset_query and self.bookmark_query.get():
             self.bookmark_query.set("")
         else:
@@ -415,17 +473,19 @@ class Reader(TkinterDnD.Tk):
 
     def filter_bookmarks(self, *_):
         query = search_text(self.bookmark_query.get().strip())
+        tag = self.comic_tags.selected()
         self.visible_bookmarks = [page for page, name in self.bookmark_names.items()
-                                  if not query or query in search_text(name)]
+                                  if query in search_text(name) and (not tag or tag in self.bookmark_tags[page])]
         self.mark_list.delete(0, "end")
         for page in self.visible_bookmarks:
             name = self.bookmark_names[page]
             label = f"{name} · Pág. {page + 1}" if name else f"Página {page + 1}"
-            self.mark_list.insert("end", f"  {label}")
+            tags = "  ".join("#" + t for t in self.bookmark_tags[page].values())
+            self.mark_list.insert("end", f"  {label}  {tags}".rstrip())
         total = len(self.bookmark_names)
         count = len(self.visible_bookmarks)
         status = f"Guardados ({total})"
-        if query:
+        if query or tag:
             status = f"Resultados ({count} de {total})" if count else "Sin coincidencias"
         self.saved_label.configure(text=status)
         self.select_current_bookmark()
@@ -487,11 +547,12 @@ class Reader(TkinterDnD.Tk):
         if not selection:
             return
         page = self.visible_bookmarks[selection[0]]
-        dialog = BookmarkNameDialog(self, page, self.bookmark_names[page], "Editar marcador")
+        dialog = BookmarkDialog(self, page, self.bookmark_names[page], "Editar marcador",
+                                ", ".join(self.bookmark_tags[page].values()))
         if dialog.result is not None:
             with self.db:
-                self.db.execute("UPDATE bookmarks SET name=? WHERE path=? AND page=?",
-                                (dialog.result, str(self.book.path), page))
+                self.db.execute("UPDATE bookmarks SET name=?, tags=? WHERE path=? AND page=?",
+                                (*dialog.result, str(self.book.path), page))
             self.load_bookmarks()
             self.go(page, bookmark=True)
         return "break"
@@ -499,13 +560,13 @@ class Reader(TkinterDnD.Tk):
     def set_bookmark(self, page, add):
         params = (str(self.book.path), page)
         if add:
-            dialog = BookmarkNameDialog(self, page, "", "Guardar marcador")
+            dialog = BookmarkDialog(self, page, "", "Guardar marcador")
             if dialog.result is None:
                 return
         with self.db:
             if add:
-                self.db.execute("INSERT OR IGNORE INTO bookmarks(path,page,name) VALUES(?,?,?)",
-                                (*params, dialog.result))
+                self.db.execute("INSERT OR IGNORE INTO bookmarks(path,page,name,tags) VALUES(?,?,?,?)",
+                                (*params, *dialog.result))
             else:
                 self.db.execute("DELETE FROM bookmarks WHERE path=? AND page=?", params)
         self.load_bookmarks()
