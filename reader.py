@@ -12,12 +12,12 @@ from tkinterdnd2 import DND_FILES, TkinterDnD
 
 from books import Book
 
-PANEL = "#181f33"
-PAPER = "#0c101c"
+PANEL = "#182329"
+PAPER = "#0c1318"
 INK = "#f4efdf"
-ACCENT = "#7af4da"
-MUTED = "#b8c4da"
-SURFACE = "#29334b"
+ACCENT = "#c8dec1"
+MUTED = "#b8c5bf"
+SURFACE = "#29383c"
 ASSETS = Path(__file__).resolve().parent / "assets"
 
 
@@ -252,7 +252,7 @@ class Reader(TkinterDnD.Tk):
         style.configure("TScrollbar", background=SURFACE, troughcolor=PAPER,
                         bordercolor=PAPER, lightcolor=SURFACE, darkcolor=SURFACE,
                         arrowcolor=MUTED, arrowsize=12)
-        style.map("TScrollbar", background=[("active", "#495579")])
+        style.map("TScrollbar", background=[("active", "#526461")])
         self.canvas = tk.Canvas(body, bg=PAPER, highlightthickness=0)
         self.canvas.grid(row=1, column=1, sticky="nsew")
         for orient, row, col, sticky in [("vertical", 1, 2, "ns"), ("horizontal", 2, 1, "ew")]:
@@ -268,14 +268,14 @@ class Reader(TkinterDnD.Tk):
         self.hero.bind("<Configure>", self.draw_hero)
         self.welcome.bind("<Configure>", self.size_library)
         self.hero_open = tk.Button(self.hero, text="  Abrir archivo…  ", command=self.pick,
-                                   bg=ACCENT, fg=PAPER, activebackground="#a3ffe6",
+                                   bg=ACCENT, fg=PAPER, activebackground="#e1eac6",
                                    relief="flat", bd=0, padx=8, pady=5,
                                    font=("Segoe UI Semibold", 10), cursor="hand2")
         search = tk.Frame(self.shelf, bg=PAPER)
         search.pack(fill="x", pady=(10, 0))
         tk.Label(search, text="Buscar escenas", bg=PAPER, fg=INK,
                  font=("Segoe UI Semibold", 14)).pack(anchor="w")
-        field = tk.Frame(search, bg=SURFACE, highlightbackground="#44506a", highlightthickness=1)
+        field = tk.Frame(search, bg=SURFACE, highlightbackground="#495c5c", highlightthickness=1)
         field.pack(fill="x", pady=(4, 0))
         tk.Label(field, text="", font=("Segoe MDL2 Assets", 12),
                  fg=ACCENT, bg=SURFACE).pack(side="left", padx=(10, 0))
@@ -309,7 +309,7 @@ class Reader(TkinterDnD.Tk):
         self.scenes.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
         self.scenes.pack(side="left", expand=True, fill="both")
-        self.scenes.tag_configure("alternate", background="#1e2840")
+        self.scenes.tag_configure("alternate", background="#202e32")
         self.scenes.bind("<ButtonRelease-1>", self.click_library_scene)
         self.scenes.bind("<Return>", lambda _: self.open_library_scene(self.scenes.focus()))
         self.library_query.trace_add("write", self.filter_library)
@@ -396,7 +396,7 @@ class Reader(TkinterDnD.Tk):
         self.hero.create_window(x, h*.75, window=self.hero_open, anchor="w")
 
     def recent_card(self, parent, column, path, page):
-        card = tk.Frame(parent, bg=PANEL, highlightbackground="#344059", highlightthickness=1)
+        card = tk.Frame(parent, bg=PANEL, highlightbackground="#394c4d", highlightthickness=1)
         card.grid(row=0, column=column, sticky="ew", padx=(0, 6))
         card.columnconfigure(1, weight=1)
         cover = tk.Label(card, text="", font=("Segoe MDL2 Assets", 21), fg=ACCENT, bg=SURFACE)
@@ -472,7 +472,7 @@ class Reader(TkinterDnD.Tk):
     def button(self, parent, text, command, accent=False, side="left"):
         button = tk.Button(parent, text=text, command=command, relief="flat", bd=0,
                            bg=ACCENT if accent else SURFACE, fg=PAPER if accent else INK,
-                           activebackground="#a3ffe6" if accent else "#414c70", activeforeground=PAPER if accent else INK, padx=10, pady=5, cursor="hand2")
+                           activebackground="#e1eac6" if accent else "#3e5558", activeforeground=PAPER if accent else INK, padx=10, pady=5, cursor="hand2")
         if text in self.tool_icons:
             button.configure(image=self.tool_icons[text][0], compound="left", text="  " + text)
         button.pack(side=side, padx=2)
