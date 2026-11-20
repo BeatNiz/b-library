@@ -1,0 +1,130 @@
+"""Portable, versioned library metadata. Restoring never changes book files."""
+
+import json
+import os
+from collections import Counter, defaultdict
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from catalog import FORMATS, folder_name
+
+COLUMNS = {
+    "shelves": "name,is_series",
+    "library_files": "path,shelf,favorite,read_state,volume_order",
+    "recent": "path,page,used",
+    "reading_modes": "path,manga,spread",
+    "bookmarks": "path,page,name,tags",
+}
+
+
+def check_idle(db):
+    if db.execute("SELECT 1 FROM library_moves LIMIT 1").fetchone():
+        raise ValueError("Resuelve la centralización pendiente antes de continuar.")
+
+
+def export_library(db, destination):
+    destination = Path(destination)
+    if destination.suffix.lower() != ".blibrary":
+        raise ValueError("Guarda la copia con la extensión .blibrary.")
+    with db:
+        db.execute("BEGIN")
+        check_idle(db)
+        tables = {
+            table: db.execute(f"SELECT {cols} FROM {table} ORDER BY rowid").fetchall()
+            for table, cols in COLUMNS.items()
+        }
+    tmp = NamedTemporaryFile(mode="w", dir=destination.parent, encoding="utf8", delete=False)
+    try:
+        with tmp:
+            json.dump(
+                {"format": "B-Library", "version": 1, "tables": tables}, tmp, ensure_ascii=False
+            )
+        os.replace(tmp.name, destination)
+    finally:
+        Path(tmp.name).unlink(missing_ok=True)
+
+
+def read_backup(source):
+    with Path(source).open(encoding="utf8") as stream:
+        data = json.load(stream)
+    if not isinstance(data, dict) or data.get("format") != "B-Library" or data.get("version") != 1:
+        raise ValueError("Selecciona una copia de B-Library compatible.")
+    tables = data.get("tables")
+    if not isinstance(tables, dict) or set(tables) != set(COLUMNS):
+        raise ValueError("La copia está incompleta.")
+    for table, cols in COLUMNS.items():
+        columns = cols.split(",")
+        if not isinstance(tables[table], list):
+            raise ValueError("La copia contiene una tabla inválida.")
+        for row in tables[table]:
+            if not isinstance(row, list) or len(row) != len(columns):
+                raise ValueError("La copia contiene una fila inválida.")
+            for key, value in zip(columns, row):
+                if key in {"path", "name", "tags", "shelf"}:
+                    if not isinstance(value, str) or "\0" in value:
+                        raise ValueError("La copia contiene texto inválido.")
+                elif value is None and key in {"used", "volume_order"}:
+                    continue
+                elif type(value) is not int or not 0 <= value <= 2**63 - 1:
+                    raise ValueError("La copia contiene un valor numérico inválido.")
+                elif key in {"manga", "spread", "favorite", "is_series", "read_state"} and value > (
+                    2 if key == "read_state" else 1
+                ):
+                    raise ValueError("La copia contiene un estado inválido.")
+                if key == "path":
+                    path = Path(value)
+                    if (
+                        not path.is_absolute()
+                        or path.suffix.lower() not in FORMATS
+                        or ".." in path.parts
+                        or any(os.path.isreserved(part) for part in path.parts[1:])
+                    ):
+                        raise ValueError("La copia contiene una ruta de libro inválida.")
+    shelves = {row[0] for row in tables["shelves"]}
+    for shelf in shelves:
+        if any(folder_name(p) != p for p in shelf.split("/")) or (
+            "/" in shelf and shelf.rpartition("/")[0] not in shelves
+        ):
+            raise ValueError("La estructura de carpetas es inválida.")
+    if any(row[1] and row[1] not in shelves for row in tables["library_files"]):
+        raise ValueError("Hay accesos en carpetas desconocidas.")
+    return tables
+
+
+def match_locations(tables, root):
+    """Only auto-link a unique filename on both sides; keep ambiguous paths for manual repair."""
+    paths = {Path(row[0]) for table in COLUMNS if table != "shelves" for row in tables[table]}
+    missing = {p for p in paths if not p.is_file()}
+    counts = Counter(p.name.casefold() for p in paths)
+    candidates = defaultdict(list)
+    for directory, dirs, files in Path(root).walk():
+        dirs[:] = [
+            d
+            for d in dirs
+            if not (directory / d).is_symlink() and not (directory / d).is_junction()
+        ]
+        for name in files:
+            path = directory / name
+            if (
+                counts[name.casefold()] == 1
+                and path not in paths
+                and path.is_file()
+                and not path.is_symlink()
+            ):
+                candidates[name.casefold()].append(path)
+    return {
+        path: found[0] for path in missing if len(found := candidates[path.name.casefold()]) == 1
+    }
+
+
+def restore_library(db, tables, locations):
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        check_idle(db)
+        for table, cols in COLUMNS.items():
+            db.execute(f"DELETE FROM {table}")
+            rows = tables[table]
+            if locations and table != "shelves":
+                rows = ((str(locations.get(Path(path), path)), *rest) for path, *rest in rows)
+            placeholders = ",".join("?" for _ in cols.split(","))
+            db.executemany(f"INSERT INTO {table}({cols}) VALUES({placeholders})", rows)

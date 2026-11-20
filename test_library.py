@@ -1,5 +1,7 @@
 """Library navigation and management using an isolated reading profile."""
 
+import io
+import zipfile
 import os
 import sqlite3
 from contextlib import closing
@@ -22,6 +24,8 @@ from PySide6.QtWidgets import (
 )
 
 from reader import Reader, library_database
+from PIL import Image
+from library_backup import export_library, read_backup, match_locations, restore_library
 
 
 class ProfileMigrationTests(unittest.TestCase):
@@ -106,6 +110,117 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.window.favorites.model.item(0).data(), str(books[2]))
         tabs.setCurrentWidget(collection)
         self.assertEqual(collection.model.rowCount(), 3)
+
+    def test_series_navigation_filters_and_relink(self):
+        w = self.window
+        c = w.collection
+        shelf = w.catalog.add_shelf("", "Serie")
+        w.catalog.set_series(shelf, True)
+        image = io.BytesIO()
+        Image.new("RGB", (10, 10)).save(image, format="PNG")
+        books = [self.root / f"Cróssed {number}.cbz" for number in ("010", "002", "001")]
+        for book in books:
+            with zipfile.ZipFile(book, "w") as archive:
+                for n in range(3):
+                    archive.writestr(f"{n}.png", image.getvalue())
+        w.catalog.add(books, shelf)
+        w.catalog.set_favorite([books[1]], True)
+        c.group = shelf
+        c.reload()
+        self.assertEqual(
+            [c.model.item(i).data() for i in range(3)], list(map(str, reversed(books)))
+        )
+        c.title_query.setText("crossed 2")
+        c.format_filter.setCurrentText("CBZ")
+        c.only_favorites.setChecked(True)
+        c.state_filter.setCurrentText("Sin empezar")
+        self.assertEqual(c.model.rowCount(), 1)
+        self.assertEqual(c.model.item(0).data(), str(books[1]))
+        c.mark_state([str(books[1])], 1)
+        self.assertEqual(c.model.rowCount(), 0)
+        c.state_filter.setCurrentText("En lectura")
+        self.assertEqual(c.model.rowCount(), 1)
+        w.catalog.order_volumes(shelf, list(map(str, books)))
+        w.open_book(str(books[0]))
+        w.double.setChecked(True)
+        w.go(1)
+        self.assertEqual(w.following, str(books[1]))
+        self.assertEqual(
+            w.db.execute(
+                "SELECT read_state FROM library_files WHERE path=?", (str(books[0]),)
+            ).fetchone(),
+            (2,),
+        )
+        w.next_tome.click()
+        self.assertEqual(w.path, str(books[1]))
+        w.go(1)
+        w.home()
+        with w.db:
+            w.db.execute("INSERT INTO bookmarks VALUES(?,1,'Escena','Viaje')", (str(books[1]),))
+        renamed = books[1].with_name("Libro renombrado.cbz")
+        books[1].rename(renamed)
+        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(renamed), "")):
+            w.open_book(str(books[1]))
+        self.assertEqual(w.path, str(renamed))
+        self.assertEqual(w.index, 1)
+        self.assertEqual(w.catalog.favorites(), [str(renamed)])
+        self.assertEqual(
+            w.db.execute("SELECT path,name,tags FROM bookmarks").fetchone(),
+            (str(renamed), "Escena", "Viaje"),
+        )
+        self.assertEqual(w.catalog.next_volume(books[0]), str(renamed))
+
+    def test_portable_backup_and_atomic_restore(self):
+        w = self.window
+        shelf = w.catalog.add_shelf("", "Serie")
+        w.catalog.set_series(shelf, True)
+        first, second = [self.root / name for name in ("Tomo 2.cbz", "Especial.pdf")]
+        for p in (first, second):
+            p.touch()
+        w.catalog.add([first, second], shelf)
+        w.catalog.order_volumes(shelf, [str(second), str(first)])
+        w.catalog.set_favorite([second], True)
+        w.catalog.set_state([second], 2)
+        with w.db:
+            w.db.execute("INSERT INTO bookmarks VALUES(?,2,'Escena','Luna')", (str(second),))
+            w.db.execute("INSERT INTO reading_modes VALUES(?,1,1)", (str(second),))
+            w.db.execute("INSERT INTO recent VALUES(?,2,100)", (str(second),))
+        copy = self.root / "Libros.blibrary"
+        export_library(w.db, copy)
+        other = self.root / "unidad"
+        other.mkdir()
+        moved = other / second.name
+        second.rename(moved)
+        first.rename(other / first.name)
+        nested = other / "otra"
+        nested.mkdir()
+        (nested / first.name).touch()
+        tables = read_backup(copy)
+        mapping = match_locations(tables, other)
+        self.assertEqual(mapping, {second: moved})
+        w.catalog.forget([first, second])
+        restore_library(w.db, tables, mapping)
+        self.assertEqual(w.catalog.next_volume(moved), str(first))
+        self.assertEqual(w.catalog.favorites(), [str(moved)])
+        self.assertEqual(w.catalog.recents(), [(str(moved), 2)])
+        self.assertEqual(
+            w.db.execute(
+                "SELECT read_state FROM library_files WHERE path=?", (str(moved),)
+            ).fetchone(),
+            (2,),
+        )
+        self.assertEqual(
+            w.db.execute("SELECT path,manga,spread FROM reading_modes").fetchone(),
+            (str(moved), 1, 1),
+        )
+        self.assertEqual(
+            w.db.execute("SELECT path,name,tags FROM bookmarks").fetchone(),
+            (str(moved), "Escena", "Luna"),
+        )
+        tables["bookmarks"] *= 2
+        with self.assertRaises(sqlite3.IntegrityError):
+            restore_library(w.db, tables, {})
+        self.assertEqual(w.catalog.favorites(), [str(moved)])
 
     def test_visual_states_and_compact_shelf(self):
         w = self.window

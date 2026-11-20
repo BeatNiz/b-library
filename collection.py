@@ -49,6 +49,9 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileDialog,
     QInputDialog,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QMenu,
     QDialog,
@@ -65,13 +68,15 @@ from PySide6.QtWidgets import (
 
 from theme import ButtonGlyph, glyph
 from books import Book
-from catalog import Catalog, FORMATS, folder_name
+from catalog import Catalog, FORMATS, STATES, folder_name, matches_title, search_terms, volume_key
+from library_backup import export_library, read_backup, match_locations, restore_library
 
 VIEWS = ("Lista", "Detalles", "Íconos grandes", "Íconos medianos", "Íconos pequeños")
 CARD_SIZES = (QSize(178, 262), QSize(138, 189), QSize(110, 148))
 COVER_READY = Qt.UserRole + 3
 LAST_PAGE = Qt.UserRole + 4
 FAVORITE = Qt.UserRole + 5
+MISSING = Qt.UserRole + 6
 
 
 class CoverView(QListView):
@@ -244,7 +249,10 @@ class CoverDelegate(QStyledItemDelegate):
         painter.drawRoundedRect(card, 8, 8)
         fm = option.fontMetrics
         text_height = fm.height()
-        well = card.adjusted(6, 6, -6, -(3 * text_height + 10))
+        well = card.adjusted(6, 6, -6, -(4 * text_height + 10))
+        side_by_side = card.height() < 152 and card.width() >= 150
+        if side_by_side:
+            well = QRect(card.left() + 5, card.top() + 5, card.width() // 3, card.height() - 10)
         painter.setPen(Qt.NoPen)
         painter.setBrush(QColor("#10151c"))
         painter.drawRoundedRect(well, 5, 5)
@@ -263,7 +271,11 @@ class CoverDelegate(QStyledItemDelegate):
 
         self.paint_star(painter, option.rect, index)
         text_box = card.adjusted(9, 0, -9, 0)
-        text_box.setTop(well.bottom() + 4)
+        if side_by_side:
+            text_box.setLeft(well.right() + 5)
+            text_box.setTop(card.top() + 36)
+        else:
+            text_box.setTop(well.bottom() + 4)
         title = index.data()
         painter.setFont(option.font)
         painter.setPen(QColor("#fff1dc"))
@@ -295,12 +307,17 @@ class CoverDelegate(QStyledItemDelegate):
         painter.setFont(small)
         painter.setPen(QColor("#e4b78d" if page is not None else "#b3c0ce"))
         meta_rect = QRect(
-            text_box.left(), card.bottom() - text_height - 4, text_box.width(), text_height
+            text_box.left(), card.bottom() - 2 * text_height - 4, text_box.width(), text_height
         )
         painter.drawText(
             meta_rect,
             Qt.AlignLeft | Qt.AlignVCenter,
             painter.fontMetrics().elidedText(meta, Qt.ElideRight, meta_rect.width()),
+        )
+        state = "Archivo ausente" if index.data(MISSING) else index.siblingAtColumn(3).data()
+        painter.setPen(QColor("#c4cbd4"))
+        painter.drawText(
+            meta_rect.translated(0, text_height), Qt.AlignLeft | Qt.AlignVCenter, state
         )
         painter.restore()
 
@@ -394,6 +411,27 @@ class Collection(QWidget):
             self.view.addItem(glyph(symbol), name)
         self.view.setCurrentText(self.settings.value(self.view_key, "Íconos grandes"))
         bar.addWidget(self.view)
+        filters = QHBoxLayout()
+        content.addLayout(filters)
+        self.title_query = QLineEdit()
+        self.title_query.setPlaceholderText("Buscar título…")
+        self.title_query.setClearButtonEnabled(True)
+        self.title_query.addAction(glyph("search"), QLineEdit.LeadingPosition)
+        filters.addWidget(self.title_query, 1)
+        self.format_filter = QComboBox()
+        self.format_filter.addItems(["Formato", "PDF", "CBR", "CBZ"])
+        self.format_filter.setAccessibleName("Filtrar por formato")
+        filters.addWidget(self.format_filter)
+        self.state_filter = QComboBox()
+        self.state_filter.addItems(["Estado", *STATES])
+        self.state_filter.setAccessibleName("Filtrar por estado de lectura")
+        filters.addWidget(self.state_filter)
+        self.only_favorites = QPushButton("★")
+        self.only_favorites.setCheckable(True)
+        self.only_favorites.setAccessibleName("Solo favoritos")
+        self.only_favorites.setToolTip("Mostrar solo favoritos")
+        filters.addWidget(self.only_favorites)
+        self.only_favorites.setVisible(not favorites)
         self.stack = QStackedWidget()
         content.addWidget(self.stack, 1)
         self.details = QTreeView()
@@ -434,6 +472,10 @@ class Collection(QWidget):
         self.timer.timeout.connect(self.load_cover)
         self.icons.verticalScrollBar().valueChanged.connect(lambda: self.timer.start(80))
         self.view.currentIndexChanged.connect(self.set_view)
+        self.title_query.textChanged.connect(self.reload_files)
+        self.format_filter.currentIndexChanged.connect(self.reload_files)
+        self.state_filter.currentIndexChanged.connect(self.reload_files)
+        self.only_favorites.toggled.connect(self.reload_files)
         self.tree.currentItemChanged.connect(self.selected_folder)
         self.reload()
         self.set_view()
@@ -444,7 +486,60 @@ class Collection(QWidget):
         menu.addAction("Importar carpeta…", self.import_folder)
         menu.addSeparator()
         menu.addAction("Centralizar en…", self.centralize)
+        menu.addSeparator()
+        menu.addAction("Guardar copia de seguridad…", self.export_backup)
+        menu.addAction("Restaurar copia de seguridad…", self.restore_backup)
         return menu
+
+    def export_backup(self):
+        dest, _ = QFileDialog.getSaveFileName(
+            self, "Guardar copia de seguridad", "B-Library.blibrary", "Biblioteca (*.blibrary)"
+        )
+        if dest:
+            try:
+                export_library(self.catalog.db, dest)
+                self.status.setText("Copia guardada.")
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                QMessageBox.warning(self, "Copia de seguridad", str(exc))
+
+    def restore_backup(self):
+        src, _ = QFileDialog.getOpenFileName(
+            self, "Restaurar biblioteca", "", "Biblioteca (*.blibrary)"
+        )
+        if not src:
+            return
+        try:
+            tables = read_backup(src)
+            missing = sum(not Path(row[0]).is_file() for row in tables["library_files"])
+            locations = {}
+            if missing:
+                root = QFileDialog.getExistingDirectory(
+                    self, "Buscar los libros en otra carpeta (Cancelar para conservar sus rutas)"
+                )
+                if root:
+                    locations = match_locations(tables, root)
+            box = QMessageBox(self)
+            box.setWindowTitle("Restaurar biblioteca")
+            box.setText(
+                f"¿Reemplazar la biblioteca actual con los {len(tables['library_files'])} títulos de esta copia?"
+            )
+            box.setInformativeText(
+                f"Archivos ausentes en su ruta original: {missing}. Las coincidencias únicas se vinculan por nombre. Los libros de Windows se conservan."
+            )
+            if locations:
+                box.setDetailedText("\n".join(f"{old} → {new}" for old, new in locations.items()))
+            accept = box.addButton("Restaurar", QMessageBox.AcceptRole)
+            box.setDefaultButton(box.addButton("Cancelar", QMessageBox.RejectRole))
+            box.exec()
+            if box.clickedButton() is not accept:
+                return
+            restore_library(self.catalog.db, tables, locations)
+            self.group = ""
+            self.cover_cache.clear()
+            self.changed.emit()
+            self.status.setText("Biblioteca restaurada.")
+        except (OSError, ValueError, sqlite3.Error, RecursionError) as exc:
+            QMessageBox.warning(self, "No se pudo restaurar la copia", str(exc))
 
     def reload(self):
         if self.favorites:
@@ -456,10 +551,11 @@ class Collection(QWidget):
         root.setIcon(0, glyph("library", "active"))
         root.setData(0, Qt.UserRole, "")
         nodes = {"": root}
+        series = self.catalog.series()
         for shelf in self.catalog.shelves()[1:]:
             parent, _, leaf = shelf.rpartition("/")
             item = QTreeWidgetItem(nodes[parent], [leaf])
-            item.setIcon(0, glyph("folder"))
+            item.setIcon(0, glyph("spread" if shelf in series else "folder"))
             item.setData(0, Qt.UserRole, shelf)
             nodes[shelf] = item
         self.tree.setCurrentItem(nodes.get(self.group, root))
@@ -475,24 +571,42 @@ class Collection(QWidget):
 
     def reload_files(self):
         self.model.clear()
-        self.model.setHorizontalHeaderLabels(["Archivo", "Formato", "Ubicación en Windows"])
-        members = set(self.catalog.favorites())
-        paths = (
-            members
-            if self.favorites
-            else [p for p, folder in self.catalog.files() if not self.group or folder == self.group]
+        self.model.setHorizontalHeaderLabels(
+            ["Archivo", "Formato", "Ubicación en Windows", "Estado"]
         )
-        rows = sorted(map(Path, paths), key=lambda p: (p.name.casefold(), str(p).casefold()))
+        query = self.title_query.text().strip()
+        terms = search_terms(query)
+        fmt = self.format_filter.currentText().lower() if self.format_filter.currentIndex() else ""
+        state = self.state_filter.currentIndex() - 1
+        only_fav = self.favorites or self.only_favorites.isChecked()
+        records = self.catalog.db.execute(
+            "SELECT f.path,f.favorite,f.read_state,f.volume_order,r.page FROM library_files f "
+            "LEFT JOIN recent r ON f.path=r.path WHERE (?='' OR f.shelf=?) AND (?=-1 OR f.read_state=?) AND (?=0 OR f.favorite=1)",
+            (self.group, self.group, state, state, only_fav),
+        )
+        series = self.group in self.catalog.series()
+        rows = [
+            r
+            for r in records
+            if (not fmt or Path(r[0]).suffix.lower() == "." + fmt)
+            and (not query or matches_title(Path(r[0]).stem, terms))
+        ]
+        rows.sort(key=lambda r: volume_key((r[0], r[3] if series else None)))
         icon = glyph("book")
-        progress = dict(self.catalog.db.execute("SELECT path,page FROM recent"))
-        for path in rows:
+        for filename, favorite, read_state, _, page in rows:
+            path = Path(filename)
             name = QStandardItem(icon, path.stem)
             name.setData(str(path))
-            name.setData(str(path) in members, FAVORITE)
+            name.setData(bool(favorite), FAVORITE)
             name.setToolTip(str(path))
-            name.setData(progress.get(str(path)), LAST_PAGE)
+            name.setData(page, LAST_PAGE)
             self.model.appendRow(
-                [name, QStandardItem(path.suffix[1:].upper()), QStandardItem(str(path.parent))]
+                [
+                    name,
+                    QStandardItem(path.suffix[1:].upper()),
+                    QStandardItem(str(path.parent)),
+                    QStandardItem(STATES[read_state]),
+                ]
             )
         self.details.header().setSectionResizeMode(0, QHeaderView.Stretch)
         self.details.setColumnWidth(1, 75)
@@ -502,9 +616,13 @@ class Collection(QWidget):
         )
         self.heading.setToolTip(self.group or self.heading.text())
         self.empty.setText(
-            "Marca la estrella de un título en Mi colección para guardarlo aquí."
-            if self.favorites
-            else "Importa archivos o una carpeta para añadir títulos aquí."
+            "No hay títulos con estos filtros."
+            if query or fmt or state >= 0 or self.only_favorites.isChecked()
+            else (
+                "Marca la estrella de un título en Mi colección para guardarlo aquí."
+                if self.favorites
+                else "Importa archivos o una carpeta para añadir títulos aquí."
+            )
         )
         self.status.setText(f"{len(rows)} {'título' if len(rows)==1 else 'títulos'}")
         self.set_view()
@@ -556,6 +674,9 @@ class Collection(QWidget):
                     self.cover_cache[key] = QIcon(pm)
                 item.setIcon(self.cover_cache[key])
                 item.setData(True, COVER_READY)
+            except FileNotFoundError:
+                item.setData(True, MISSING)
+                item.setToolTip(f"{path}\nClic derecho → Localizar archivo…")
             except Exception:
                 pass
             self.timer.start(15)
@@ -590,10 +711,35 @@ class Collection(QWidget):
         if len(paths) == 1:
             menu.addAction(glyph("open"), "Abrir", lambda: self.opened.emit(paths[0]))
             menu.addSeparator()
+        status = menu.addMenu("Estado de lectura")
+        for idx, label in enumerate(STATES):
+            status.addAction(label, lambda checked=False, n=idx: self.mark_state(paths, n))
+        if len(paths) == 1 and not Path(paths[0]).is_file():
+            menu.addAction("Localizar archivo…", lambda: self.locate(paths[0]))
         menu.addAction(glyph("folder"), "Agrupar en…", lambda: self.group_files(paths))
         menu.addAction(glyph("remove"), "Dejar de gestionar…", lambda: self.forget(paths))
         menu.addSeparator()
         menu.addAction(glyph("delete"), "Borrar del dispositivo…", lambda: self.trash_files(paths))
+
+    def mark_state(self, paths, state):
+        self.catalog.set_state(paths, state)
+        self.changed.emit()
+
+    def locate(self, old):
+        new, _ = QFileDialog.getOpenFileName(
+            self,
+            f"Localizar {Path(old).name}",
+            "",
+            f"Archivo correspondiente (*{Path(old).suffix})",
+        )
+        if new:
+            try:
+                new = self.catalog.relink(old, new)
+                self.changed.emit()
+                return new
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                QMessageBox.warning(self, "No se pudo vincular el archivo", str(exc))
+        return None
 
     def toggle_star(self, index, delegate):
         enabled = not index.data(FAVORITE)
@@ -602,7 +748,7 @@ class Collection(QWidget):
         delegate.animate(index, enabled)
 
     def favorite_settled(self, index):
-        if self.favorites and not index.data(FAVORITE):
+        if (self.favorites or self.only_favorites.isChecked()) and not index.data(FAVORITE):
             self.model.removeRow(index.row())
             count = self.model.rowCount()
             self.status.setText(f"{count} {'título' if count == 1 else 'títulos'}")
@@ -626,6 +772,13 @@ class Collection(QWidget):
         self.tree.setCurrentItem(item)
         old = self.group
         menu = QMenu(self)
+        is_series = old in self.catalog.series()
+        mark_series = menu.addAction("Tratar como serie")
+        mark_series.setCheckable(True)
+        mark_series.setChecked(is_series)
+        order = menu.addAction("Ordenar tomos…")
+        order.setEnabled(is_series)
+        menu.addSeparator()
         rename = menu.addAction("Renombrar carpeta…")
         remove = menu.addAction("Eliminar carpeta vacía")
         folders = self.catalog.shelves()
@@ -635,7 +788,11 @@ class Collection(QWidget):
         )
         action = menu.exec(self.tree.viewport().mapToGlobal(point))
         try:
-            if action == rename:
+            if action == mark_series:
+                self.catalog.set_series(old, mark_series.isChecked())
+            elif action == order:
+                self.order_series(old)
+            elif action == rename:
                 parent, _, leaf = old.rpartition("/")
                 name, ok = QInputDialog.getText(
                     self, "Renombrar carpeta virtual", "Nuevo nombre", text=leaf
@@ -668,6 +825,28 @@ class Collection(QWidget):
         except (ValueError, sqlite3.Error) as exc:
             QMessageBox.warning(self, "Carpeta virtual", str(exc))
         self.reload()
+
+    def order_series(self, shelf):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Ordenar tomos")
+        layout = QVBoxLayout(dialog)
+        volumes = QListWidget()
+        volumes.setDragDropMode(QAbstractItemView.InternalMove)
+        volumes.setDefaultDropAction(Qt.MoveAction)
+        for path in self.catalog.volumes(shelf):
+            item = QListWidgetItem(Path(path).name, volumes)
+            item.setData(Qt.UserRole, path)
+            item.setToolTip(path)
+        layout.addWidget(QLabel("Arrastra los tomos a su posición de lectura."))
+        layout.addWidget(volumes)
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() == QDialog.Accepted:
+            self.catalog.order_volumes(
+                shelf, [volumes.item(i).data(Qt.UserRole) for i in range(volumes.count())]
+            )
 
     def group_files(self, paths):
         if not paths:
@@ -775,7 +954,9 @@ class Collection(QWidget):
                         shelf.casefold(),
                         "/".join(filter(None, (known.get(parent.casefold(), parent), leaf))),
                     )
-                    self.catalog.db.execute("INSERT OR IGNORE INTO shelves VALUES(?)", (shelf,))
+                    self.catalog.db.execute(
+                        "INSERT OR IGNORE INTO shelves(name) VALUES(?)", (shelf,)
+                    )
                     for name in files:
                         p = directory / name
                         if p.suffix.lower() in FORMATS and p.is_file() and not p.is_symlink():

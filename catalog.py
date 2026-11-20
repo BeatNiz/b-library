@@ -3,10 +3,39 @@
 import ctypes
 import hashlib
 import os
+import re
+import unicodedata
 import sqlite3
 from pathlib import Path
 
 FORMATS = {".pdf", ".cbr", ".cbz"}
+
+
+STATES = ("Sin empezar", "En lectura", "Terminado")
+
+
+def search_terms(text):
+    plain = "".join(
+        c for c in unicodedata.normalize("NFD", text.casefold()) if not unicodedata.combining(c)
+    )
+    return [
+        (part.lstrip("0") or "0") if part.isdecimal() else part
+        for part in re.findall(r"[0-9]+|[^\W\d_]+", plain)
+    ]
+
+
+def matches_title(title, terms):
+    words = search_terms(title)
+    return all(
+        any(word == term if term.isdecimal() else term in word for word in words) for term in terms
+    )
+
+
+def volume_key(row):
+    path, position = row
+    name = Path(path).stem.casefold()
+    natural = [int(chunk) if chunk.isdecimal() else chunk for chunk in re.split(r"(\d+)", name)]
+    return (position is None, position or 0, natural, path.casefold())
 
 
 def folder_name(name):
@@ -56,6 +85,17 @@ class Catalog:
                     "INSERT OR IGNORE INTO library_files(path,shelf) SELECT path,'' FROM recent UNION SELECT path,'' FROM bookmarks"
                 )
                 db.execute("INSERT INTO library_options VALUES('imported','1')")
+            if "read_state" not in columns:
+                db.execute(
+                    "ALTER TABLE library_files ADD COLUMN read_state INTEGER NOT NULL DEFAULT 0"
+                )
+                db.execute(
+                    "UPDATE library_files SET read_state=1 WHERE EXISTS (SELECT 1 FROM recent WHERE library_files.path=recent.path)"
+                )
+            if "volume_order" not in columns:
+                db.execute("ALTER TABLE library_files ADD COLUMN volume_order INTEGER")
+            if "is_series" not in {r[1] for r in db.execute("PRAGMA table_info(shelves)")}:
+                db.execute("ALTER TABLE shelves ADD COLUMN is_series INTEGER NOT NULL DEFAULT 0")
         self.recover()
 
     def shelves(self):
@@ -66,7 +106,7 @@ class Catalog:
     def add_shelf(self, parent, name):
         shelf = "/".join(filter(None, (parent, folder_name(name))))
         with self.db:
-            self.db.execute("INSERT INTO shelves VALUES(?)", (shelf,))
+            self.db.execute("INSERT INTO shelves(name) VALUES(?)", (shelf,))
         return shelf
 
     def add(self, paths, shelf=""):
@@ -83,8 +123,76 @@ class Catalog:
     def assign(self, paths, shelf):
         with self.db:
             self.db.executemany(
-                "UPDATE library_files SET shelf=? WHERE path=?", ((shelf, str(p)) for p in paths)
+                "UPDATE library_files SET shelf=?, volume_order=NULL WHERE path=? AND shelf<>?",
+                ((shelf, str(p), shelf) for p in paths),
             )
+
+    def set_state(self, paths, state):
+        paths = tuple(paths)
+        if state not in range(len(STATES)):
+            raise ValueError("Estado de lectura desconocido.")
+        with self.db:
+            self.db.executemany(
+                "UPDATE library_files SET read_state=? WHERE path=?",
+                ((state, str(p)) for p in paths),
+            )
+            if state == 0:
+                self.db.executemany(
+                    "UPDATE recent SET page=0 WHERE path=? COLLATE NOCASE",
+                    ((str(p),) for p in paths),
+                )
+
+    def series(self):
+        return {name for name, in self.db.execute("SELECT name FROM shelves WHERE is_series=1")}
+
+    def set_series(self, shelf, enabled):
+        with self.db:
+            self.db.execute("UPDATE shelves SET is_series=? WHERE name=?", (enabled, shelf))
+
+    def volumes(self, shelf):
+        rows = self.db.execute(
+            "SELECT path,volume_order FROM library_files WHERE shelf=?", (shelf,)
+        )
+        return [path for path, _ in sorted(rows, key=volume_key)]
+
+    def order_volumes(self, shelf, paths):
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if len(set(paths)) != len(paths) or set(paths) != set(self.volumes(shelf)):
+                raise ValueError("La serie cambió. Vuelve a abrir el orden de tomos.")
+            self.db.executemany(
+                "UPDATE library_files SET volume_order=? WHERE path=?", enumerate(paths)
+            )
+
+    def next_volume(self, path):
+        row = self.db.execute(
+            "SELECT f.shelf FROM library_files f JOIN shelves s ON s.name=f.shelf WHERE f.path=? AND s.is_series=1",
+            (str(path),),
+        ).fetchone()
+        if row:
+            volumes = self.volumes(row[0])
+            for current, following in zip(volumes, volumes[1:]):
+                if Path(current) == Path(path):
+                    return following
+        return None
+
+    def relink(self, old, new):
+        old, new = Path(old), Path(new).resolve(strict=True)
+        if old.is_file() or not new.is_file() or new.suffix.lower() != old.suffix.lower():
+            raise ValueError("Elige el archivo correspondiente con el mismo formato.")
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if not self.db.execute(
+                "SELECT 1 FROM library_files WHERE path=?", (str(old),)
+            ).fetchone():
+                raise ValueError("El acceso ya no está en la colección.")
+            for table in ("library_files", "recent", "reading_modes", "bookmarks"):
+                if self.db.execute(
+                    f"SELECT 1 FROM {table} WHERE path=? COLLATE NOCASE", (str(new),)
+                ).fetchone():
+                    raise ValueError("La nueva ubicación ya tiene un acceso o datos de lectura.")
+            self.finish(old, new)
+        return str(new)
 
     def set_favorite(self, paths, enabled):
         with self.db:

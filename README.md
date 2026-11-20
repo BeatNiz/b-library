@@ -2,7 +2,7 @@
 
 Lector de PDF y cómics CBR/CBZ para Windows. Abre el ejecutable y arrastra un libro a la ventana, o pulsa **Abrir…**. La biblioteca abre en **Mi colección**. Desde el lector puedes volver con **Biblioteca**.
 
-El tema **Astro Skull** combina una portada ilustrada de ciencia ficción, un emblema orbital y controles de alto contraste en tonos de tinta y ámbar. **Escenas y vistos** reúne los marcadores de todos tus libros y el historial de lectura. Haz clic en una escena para abrir su página. **Ctrl+F** enfoca la búsqueda de escenas de la biblioteca o del libro abierto.
+El tema **Astro Skull** combina una portada ilustrada de ciencia ficción, un emblema orbital y controles de alto contraste en tonos de tinta y ámbar. **Escenas y vistos** reúne los marcadores de todos tus libros y el historial de lectura. Haz clic en una escena para abrir su página. **Ctrl+F** enfoca el buscador de la pestaña actual o los marcadores del libro abierto.
 
 Al crear o editar un marcador, puedes añadir varias etiquetas separadas por comas (por ejemplo, *Batalla, Favoritos*). En la biblioteca, el selector **Todas las etiquetas** permite elegir una etiqueta de cualquier cómic. En el panel de marcadores solo aparecen las del archivo abierto. El filtro funciona por sí solo, incluso con escenas sin nombre, y se puede combinar con la búsqueda por nombre. Vuelve a **Todas las etiquetas** para quitar el filtro.
 
@@ -21,6 +21,20 @@ La estrella de cada título se llena de amarillo al añadirlo a **Favoritos** y 
 En **Escenas y vistos**, activa **Gestionar escenas** para editar el nombre y las etiquetas de un marcador o eliminar varios. En **Vistos**, selecciona una lectura para continuar, selecciona varias para quitarlas o usa **Vaciar historial…**. Se conserva la página guardada. Los marcadores y el progreso de un título retirado vuelven a estar disponibles si lo importas en la misma ubicación.
 
 Selecciona una carpeta virtual (o la raíz para toda la colección) y pulsa **Importar / Exportar → Centralizar en…**. El selector nativo de Windows pide la carpeta de destino. La vista previa muestra las carpetas y cada movimiento antes de confirmar. Para *Serie 1*, el resultado será `Destino/Serie 1`, con sus subcarpetas. Los archivos con nombres repetidos reciben un sufijo numérico. Cada movimiento completado actualiza historial, preferencias y marcadores. Si detienes el proceso, los archivos ya trasladados permanecen en el destino y puedes volver a centralizar el resto.
+
+## Buscar y leer por series
+
+En **Mi colección** y **Favoritos**, escribe parte del título y combina el buscador con el formato y el estado. La búsqueda ignora tildes, mayúsculas y ceros iniciales: `Crossed 2` encuentra `Crossed 002`. En Mi colección puedes limitar los resultados a una carpeta o activar la estrella del filtro.
+
+Haz clic derecho en una carpeta virtual y activa **Tratar como serie**. Los títulos de esa carpeta se ordenan por número de tomo. **Ordenar tomos…** permite arrastrar números especiales a su posición. Al llegar a la última página o al último pliego aparece **Leer el siguiente** si queda otro tomo en la serie.
+
+Cada título muestra **Sin empezar**, **En lectura** o **Terminado**. La apertura y la última página actualizan el estado automáticamente. También puedes modificarlo para varios títulos desde el menú de clic derecho. Marcar como **Sin empezar** devuelve el punto de lectura a la primera página.
+
+## Recuperar archivos y respaldar la biblioteca
+
+Si moviste o renombraste un libro en Windows, abre su acceso o haz clic derecho y elige **Localizar archivo…**. Al seleccionar el original en su nueva ubicación, se actualizan los accesos, marcadores, historial y preferencias de lectura.
+
+En **Importar / Exportar → Guardar copia de seguridad…** se crea un archivo `.blibrary` con las carpetas, series, orden de lectura, favoritos, historial, modos y escenas con sus etiquetas. Los PDF, CBR y CBZ se trasladan por separado. **Restaurar copia de seguridad…** pide confirmación para reemplazar el catálogo actual. Si faltan archivos, puedes elegir una carpeta en este equipo; se revisan sus subcarpetas y se proponen coincidencias por nombre único. Las rutas ambiguas se pueden resolver después con **Localizar archivo…**.
 
 ## Controles
 

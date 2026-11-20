@@ -514,6 +514,11 @@ class Reader(QMainWindow):
             buttons.append(b)
         self.tb, self.double, self.manga, self.mb = buttons
         tools.addStretch()
+        self.next_tome = button(
+            "Leer el siguiente", lambda: self.open_book(self.following), symbol="resume"
+        )
+        tools.addWidget(self.next_tome)
+        self.next_tome.hide()
         layout.addWidget(toolbar)
         body = QHBoxLayout()
         layout.addLayout(body, 1)
@@ -719,6 +724,13 @@ class Reader(QMainWindow):
             self.open_book(path)
 
     def open_book(self, path, bookmark_page=None):
+        if (
+            not Path(path).is_file()
+            and self.db.execute("SELECT 1 FROM library_files WHERE path=?", (str(path),)).fetchone()
+        ):
+            path = self.collection.locate(path)
+            if not path:
+                return
         try:
             book = Book(path)
         except Exception as exc:
@@ -779,12 +791,21 @@ class Reader(QMainWindow):
         self.right.setText("Anterior ›" if rtl else "Siguiente ›")
         self.left.setEnabled(last + 1 < self.book.count if rtl else first > 0)
         self.right.setEnabled(first > 0 if rtl else last + 1 < self.book.count)
+        finished = last + 1 == self.book.count
+        self.following = self.catalog.next_volume(self.path) if finished else None
+        self.next_tome.setVisible(bool(self.following))
+        if self.following:
+            self.next_tome.setToolTip(Path(self.following).name)
         span = str(first + 1) if first == last else f"{first+1}–{last+1}"
         self.counter.setText(f"{span} / {self.book.count}")
         self.progress.setRange(0, self.book.count)
         self.progress.setValue(last + 1)
         self.progress.setInvertedAppearance(rtl)
         with self.db:
+            self.db.execute(
+                "UPDATE library_files SET read_state=MAX(read_state,?) WHERE path=?",
+                (2 if finished else 1, self.path),
+            )
             self.db.execute(
                 "INSERT OR REPLACE INTO recent VALUES(?,?,strftime('%s','now'))", (self.path, index)
             )
@@ -999,7 +1020,11 @@ class Reader(QMainWindow):
 
     def focus_search(self):
         if not self.book:
-            self.tabs.setCurrentWidget(self.library)
+            if self.tabs.currentWidget() in (self.collection, self.favorites):
+                query = self.tabs.currentWidget().title_query
+                query.setFocus()
+                query.selectAll()
+                return
             target = self.search
         else:
             if not self.mb.isChecked():
