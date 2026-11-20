@@ -33,6 +33,8 @@ class Reader(TkinterDnD.Tk):
         self.manga = False
         self.double = False
         self.reset_view = False
+        self.bookmarks = []
+        self.focus_bookmark = False
         self.show_thumbs = False
         self.thumb_job = None
         self.thumb_images = {}
@@ -45,6 +47,8 @@ class Reader(TkinterDnD.Tk):
         self.db.execute("CREATE TABLE IF NOT EXISTS recent(path TEXT PRIMARY KEY, page INTEGER, used INTEGER)")
         self.db.execute("CREATE TABLE IF NOT EXISTS reading_modes("
                         "path TEXT PRIMARY KEY, manga INTEGER NOT NULL, spread INTEGER NOT NULL)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS bookmarks("
+                        "path TEXT NOT NULL, page INTEGER NOT NULL, PRIMARY KEY(path, page))")
         self.iconbitmap(str(ASSETS / "reader.ico"))
         with Image.open(ASSETS / "mark.png") as mark:
             self.mark = ImageTk.PhotoImage(mark.resize((34, 34), Image.Resampling.LANCZOS))
@@ -86,6 +90,25 @@ class Reader(TkinterDnD.Tk):
         self.thumbs_button = self.button(tools, "Miniaturas", self.toggle_thumbs)
         self.double_button = self.button(tools, "Doble página", self.toggle_double)
         self.manga_button = self.button(tools, "Manga", self.toggle_manga)
+        self.bookmark_button = self.button(tools, "Marcadores", self.toggle_bookmarks)
+        self.bookmark_panel = tk.Frame(body, bg=PANEL, padx=10, pady=8)
+        self.label(self.bookmark_panel, "Marcadores", 12).pack(anchor="w", pady=(0, 6))
+        self.mark_controls = tk.Frame(self.bookmark_panel, bg=PANEL)
+        self.mark_controls.pack(fill="x")
+        self.saved_label = self.label(self.bookmark_panel, "")
+        self.saved_label.pack(anchor="w", pady=(12, 4))
+        listing = tk.Frame(self.bookmark_panel, bg=PANEL)
+        listing.pack(fill="both", expand=True)
+        self.mark_list = tk.Listbox(listing, width=18, bg=SURFACE, fg=INK,
+                                    selectbackground=AMBER, selectforeground=PAPER,
+                                    relief="flat", bd=0, highlightthickness=0,
+                                    activestyle="none", exportselection=False, cursor="hand2")
+        mark_scroll = ttk.Scrollbar(listing, orient="vertical", command=self.mark_list.yview)
+        self.mark_list.configure(yscrollcommand=mark_scroll.set)
+        self.mark_list.pack(side="left", fill="both", expand=True)
+        mark_scroll.pack(side="right", fill="y")
+        self.mark_list.bind("<ButtonRelease-1>", self.click_bookmark)
+        self.mark_list.bind("<Return>", self.visit_selected_bookmark)
         self.rail = tk.Frame(body, bg=PANEL)
         self.thumbs = tk.Canvas(self.rail, width=116, bg=PANEL, highlightthickness=0,
                                 yscrollincrement=12, cursor="hand2")
@@ -133,7 +156,7 @@ class Reader(TkinterDnD.Tk):
                 "<Left>": lambda: self.turn_horizontal(-1), "<Next>": lambda: self.turn(1),
                 "<Prior>": lambda: self.turn(-1), "<Home>": lambda: self.go(0),
                 "<End>": lambda: self.go(self.book.count - 1) if self.book else None,
-                "<Key-m>": self.toggle_manga, "<Key-d>": self.toggle_double, "<Key-t>": self.toggle_thumbs, "<Control-g>": self.jump, "<F11>": self.fullscreen,
+                "<Key-b>": self.toggle_bookmarks, "<Key-m>": self.toggle_manga, "<Key-d>": self.toggle_double, "<Key-t>": self.toggle_thumbs, "<Control-g>": self.jump, "<F11>": self.fullscreen,
                 "<Escape>": lambda: self.set_fullscreen(False)}
         for key, action in keys.items():
             self.bind(key, lambda event, fn=action: fn())
@@ -213,6 +236,7 @@ class Reader(TkinterDnD.Tk):
             self.book.close()
         self.clear_thumbs()
         self.book = book
+        self.load_bookmarks()
         modes = self.db.execute("SELECT manga, spread FROM reading_modes WHERE path=?",
                                 (str(book.path),)).fetchone()
         self.manga, self.double = map(bool, modes or (0, 0))
@@ -228,6 +252,72 @@ class Reader(TkinterDnD.Tk):
         self.body.pack(expand=True, fill="both")
         self.title(f"{book.path.name} · B-Reader")
         self.go(self.index)
+
+    def load_bookmarks(self):
+        rows = self.db.execute("SELECT page FROM bookmarks WHERE path=? AND page < ? ORDER BY page",
+                               (str(self.book.path), self.book.count))
+        self.bookmarks = [row[0] for row in rows]
+        self.mark_list.delete(0, "end")
+        for page in self.bookmarks:
+            self.mark_list.insert("end", f"  Página {page + 1}")
+        self.saved_label.configure(text=f"Guardados ({len(self.bookmarks)})")
+
+    def toggle_bookmarks(self):
+        if not self.book:
+            return
+        if self.bookmark_panel.winfo_manager():
+            self.bookmark_panel.grid_remove()
+            self.bookmark_button.configure(bg=SURFACE, fg=INK)
+        else:
+            self.bookmark_panel.grid(row=1, column=3, sticky="ns")
+            self.bookmark_button.configure(bg=AMBER, fg=PAPER)
+            self.load_bookmarks()
+            self.update_bookmark_controls()
+
+    def update_bookmark_controls(self):
+        if not self.bookmark_panel.winfo_manager():
+            return
+        for child in self.mark_controls.winfo_children():
+            child.destroy()
+        pages = self.pages()
+        visual = pages[::-1] if self.manga else pages
+        for side, page in enumerate(visual):
+            marked = page in self.bookmarks
+            label = f"{'Quitar' if marked else 'Marcar'} pág. {page + 1}"
+            if len(pages) > 1:
+                label += " · izq." if side == 0 else " · der."
+            button = self.button(self.mark_controls, label,
+                                 lambda p=page, add=not marked: self.set_bookmark(p, add),
+                                 marked, side="top")
+            button.pack_configure(fill="x", pady=1)
+        self.mark_list.selection_clear(0, "end")
+        if self.index in self.bookmarks:
+            row = self.bookmarks.index(self.index)
+            self.mark_list.selection_set(row)
+            self.mark_list.activate(row)
+            self.mark_list.see(row)
+
+    def set_bookmark(self, page, add):
+        params = (str(self.book.path), page)
+        with self.db:
+            if add:
+                self.db.execute("INSERT OR IGNORE INTO bookmarks(path,page) VALUES(?,?)", params)
+            else:
+                self.db.execute("DELETE FROM bookmarks WHERE path=? AND page=?", params)
+        self.load_bookmarks()
+        self.update_bookmark_controls()
+
+    def click_bookmark(self, event):
+        row = self.mark_list.nearest(event.y)
+        box = self.mark_list.bbox(row) if self.bookmarks else None
+        if box and box[1] <= event.y < box[1] + box[3]:
+            self.go(self.bookmarks[row], bookmark=True)
+
+    def visit_selected_bookmark(self, _event):
+        selection = self.mark_list.curselection()
+        if selection:
+            self.go(self.bookmarks[selection[0]], bookmark=True)
+        return "break"
 
     def pages(self):
         if not self.double or self.index == 0:
@@ -363,11 +453,13 @@ class Reader(TkinterDnD.Tk):
         following.configure(state="normal" if pages[-1] + 1 < count else "disabled")
         self.page_button.configure(state="normal" if count else "disabled")
 
-    def go(self, index):
+    def go(self, index, *, bookmark=False):
         if not self.book or not 0 <= index < self.book.count:
             return
         self.index = index
         self.reset_view = True
+        self.focus_bookmark = bookmark
+        self.update_bookmark_controls()
         self.navigation()
         self.reveal_thumb()
         with self.db:
@@ -437,7 +529,17 @@ class Reader(TkinterDnD.Tk):
             self.canvas.configure(scrollregion=(0, 0, *area))
             x = (area[0] - content) // 2
             if self.reset_view:
-                self.canvas.xview_moveto(1 if self.manga else 0)
+                offset = 1 if self.manga else 0
+                if self.focus_bookmark and len(pages) == 2 and area[0] > w:
+                    target = pages.index(self.index)
+                    left_page = 1 if self.manga else 0
+                    edge = x if target == left_page else x + self.photo[left_page].width() + gap
+                    if self.manga:
+                        edge += self.photo[target].width() - w + 8
+                    else:
+                        edge -= 8
+                    offset = max(0, edge / area[0])
+                self.canvas.xview_moveto(offset)
                 self.canvas.yview_moveto(0)
                 self.reset_view = False
             for img in reversed(self.photo) if self.manga else self.photo:
