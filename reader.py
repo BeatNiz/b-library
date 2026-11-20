@@ -12,12 +12,12 @@ from tkinterdnd2 import DND_FILES, TkinterDnD
 
 from books import Book
 
-PANEL = "#27232d"
-PAPER = "#19171e"
-INK = "#fcf5e9"
-AMBER = "#ffc868"
-MUTED = "#c6bac9"
-SURFACE = "#39333f"
+PANEL = "#181f33"
+PAPER = "#0c101c"
+INK = "#f4efdf"
+ACCENT = "#7af4da"
+MUTED = "#b8c4da"
+SURFACE = "#29334b"
 ASSETS = Path(__file__).resolve().parent / "assets"
 
 
@@ -35,12 +35,12 @@ class BookmarkNameDialog(simpledialog.Dialog):
     def body(self, frame):
         self.configure(bg=PANEL)
         frame.configure(bg=PANEL, padx=10, pady=8)
-        tk.Label(frame, text=f"Página {self.page + 1}", bg=PANEL, fg=AMBER,
+        tk.Label(frame, text=f"Página {self.page + 1}", bg=PANEL, fg=ACCENT,
                  font=("Segoe UI", 12, "bold")).pack(anchor="w")
         tk.Label(frame, text="Nombre de la escena (opcional)", bg=PANEL,
                  fg=INK).pack(anchor="w", pady=(8, 3))
         self.entry = tk.Entry(frame, width=36, bg=SURFACE, fg=INK, insertbackground=INK,
-                              selectbackground=AMBER, selectforeground=PAPER, relief="flat")
+                              selectbackground=ACCENT, selectforeground=PAPER, relief="flat")
         self.entry.pack(fill="x", ipady=5)
         self.entry.insert(0, self.name)
         self.entry.selection_range(0, "end")
@@ -49,7 +49,7 @@ class BookmarkNameDialog(simpledialog.Dialog):
     def buttonbox(self):
         bar = tk.Frame(self, bg=PANEL, padx=15, pady=8)
         bar.pack(fill="x")
-        tk.Button(bar, text="Guardar", command=self.ok, bg=AMBER, fg=PAPER,
+        tk.Button(bar, text="Guardar", command=self.ok, bg=ACCENT, fg=PAPER,
                   relief="flat", padx=12).pack(side="right")
         tk.Button(bar, text="Cancelar", command=self.cancel, bg=SURFACE, fg=INK,
                   relief="flat", padx=12).pack(side="right", padx=5)
@@ -98,15 +98,15 @@ class Reader(TkinterDnD.Tk):
         self.iconbitmap(str(ASSETS / "reader.ico"))
         with Image.open(ASSETS / "mark.png") as mark:
             self.mark = ImageTk.PhotoImage(mark.resize((34, 34), Image.Resampling.LANCZOS))
-        with Image.open(ASSETS / "leaves.png") as leaves:
-            self.art = ImageTk.PhotoImage(leaves.resize((240, 162), Image.Resampling.LANCZOS))
+        with Image.open(ASSETS / "astro-skull.png") as banner:
+            self.art = ImageTk.PhotoImage(banner.resize((256, 109), Image.Resampling.LANCZOS))
         top = self.top = tk.Frame(self, bg=PANEL, padx=16, pady=10)
         top.pack(fill="x")
         tk.Label(top, image=self.mark, bg=PANEL).pack(side="left", padx=(0, 8))
         self.label(top, "B-Reader", 15).pack(side="left", padx=(0, 20))
         self.open_button = self.button(top, "Abrir…", self.pick, True)
         recent = tk.Menubutton(top, text="Recientes ▾", bg=PANEL, fg=INK,
-                               activebackground=PANEL, activeforeground=AMBER)
+                               activebackground=PANEL, activeforeground=ACCENT)
         recent.pack(side="left", padx=6)
         self.menu = tk.Menu(recent, tearoff=False, postcommand=self.populate_recent)
         recent.configure(menu=self.menu)
@@ -147,7 +147,7 @@ class Reader(TkinterDnD.Tk):
         self.bookmark_query = tk.StringVar()
         self.search_entry = tk.Entry(search_row, textvariable=self.bookmark_query, width=16,
                                      relief="flat", bg=SURFACE, fg=INK, insertbackground=INK,
-                                     selectbackground=AMBER, selectforeground=PAPER)
+                                     selectbackground=ACCENT, selectforeground=PAPER)
         self.search_entry.pack(side="left", fill="x", expand=True, padx=5, ipady=4)
         # Keep reader shortcuts out of text editing while preserving native Entry bindings.
         self.search_entry.bindtags(tuple(tag for tag in self.search_entry.bindtags()
@@ -163,7 +163,7 @@ class Reader(TkinterDnD.Tk):
         listing = tk.Frame(self.bookmark_panel, bg=PANEL)
         listing.pack(fill="both", expand=True)
         self.mark_list = tk.Listbox(listing, width=25, bg=SURFACE, fg=INK,
-                                    selectbackground=AMBER, selectforeground=PAPER,
+                                    selectbackground=ACCENT, selectforeground=PAPER,
                                     relief="flat", bd=0, highlightthickness=0,
                                     activestyle="none", exportselection=False, cursor="hand2")
         mark_scroll = ttk.Scrollbar(listing, orient="vertical", command=self.mark_list.yview)
@@ -197,7 +197,7 @@ class Reader(TkinterDnD.Tk):
         style.configure("TScrollbar", background=SURFACE, troughcolor=PAPER,
                         bordercolor=PAPER, lightcolor=SURFACE, darkcolor=SURFACE,
                         arrowcolor=MUTED, arrowsize=12)
-        style.map("TScrollbar", background=[("active", "#594d62")])
+        style.map("TScrollbar", background=[("active", "#495579")])
         self.canvas = tk.Canvas(body, bg=PAPER, highlightthickness=0)
         self.canvas.grid(row=1, column=1, sticky="nsew")
         for orient, row, col, sticky in [("vertical", 1, 2, "ns"), ("horizontal", 2, 1, "ew")]:
@@ -210,14 +210,51 @@ class Reader(TkinterDnD.Tk):
         self.shelf.place(relx=.5, rely=.5, relwidth=.86, anchor="center")
         hero = tk.Frame(self.shelf, bg=PANEL)
         hero.pack(fill="x")
-        tk.Label(hero, image=self.art, bg="#42344f", bd=0).pack(side="right")
+        tk.Label(hero, image=self.art, bg="#1b2340", bd=0).pack(side="right")
         intro = tk.Frame(hero, bg=PANEL)
         intro.pack(side="left", padx=24)
-        tk.Label(intro, text="Biblioteca", font=("Georgia", 27), fg=INK,
+        tk.Label(intro, text="Biblioteca", font=("Segoe UI Semibold", 22), fg=INK,
                  bg=PANEL).pack(anchor="w")
         tk.Label(intro, text="Arrastra aquí un PDF, CBR o CBZ.",
-                 fg=MUTED, bg=PANEL).pack(anchor="w", pady=(4, 12))
+                 fg=MUTED, bg=PANEL).pack(anchor="w", pady=(1, 5))
         self.button(intro, "Abrir archivo…", self.pick, True)
+        search = tk.Frame(self.shelf, bg=PAPER)
+        search.pack(fill="x", pady=(12, 0))
+        tk.Label(search, text="Buscar escenas en la biblioteca", bg=PAPER, fg=INK,
+                 font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        field = tk.Frame(search, bg=SURFACE)
+        field.pack(fill="x", pady=(4, 0))
+        self.library_query = tk.StringVar()
+        self.library_entry = tk.Entry(field, textvariable=self.library_query, bg=SURFACE,
+                                      fg=INK, insertbackground=ACCENT, relief="flat",
+                                      selectbackground=ACCENT, selectforeground=PAPER)
+        self.library_entry.pack(side="left", fill="x", expand=True, padx=8, ipady=4)
+        self.library_entry.bindtags(tuple(tag for tag in self.library_entry.bindtags()
+                                          if tag != str(self)))
+        tk.Button(field, text="×", command=lambda: self.library_query.set(""), bg=SURFACE,
+                  fg=MUTED, relief="flat", cursor="hand2").pack(side="right")
+        self.scene_panel = tk.Frame(self.shelf, bg=PAPER)
+        self.scene_status = tk.Label(self.scene_panel, fg=MUTED, bg=PAPER)
+        self.scene_status.pack(anchor="w")
+        style.configure("Scenes.Treeview", background=PANEL, fieldbackground=PANEL,
+                        foreground=INK, rowheight=25, borderwidth=0)
+        style.map("Scenes.Treeview", background=[("selected", ACCENT)],
+                  foreground=[("selected", PAPER)])
+        style.configure("Scenes.Treeview.Heading", background=SURFACE, foreground=INK,
+                        relief="flat", font=("Segoe UI", 9, "bold"))
+        self.scenes = ttk.Treeview(self.scene_panel, columns=("scene", "book", "page"),
+                                   show="headings", height=4, style="Scenes.Treeview",
+                                   selectmode="browse", cursor="hand2")
+        for key, title, width in (("scene", "Escena", 240), ("book", "Cómic", 210), ("page", "Pág.", 56)):
+            self.scenes.heading(key, text=title, anchor="w")
+            self.scenes.column(key, width=width, minwidth=40, stretch=key != "page")
+        scrollbar = ttk.Scrollbar(self.scene_panel, orient="vertical", command=self.scenes.yview)
+        self.scenes.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right", fill="y")
+        self.scenes.pack(side="left", expand=True, fill="both")
+        self.scenes.bind("<ButtonRelease-1>", self.click_library_scene)
+        self.scenes.bind("<Return>", lambda _: self.open_library_scene(self.scenes.focus()))
+        self.library_query.trace_add("write", self.filter_library)
         self.recent_list = tk.Frame(self.shelf, bg=PAPER)
         self.recent_list.pack(fill="x", pady=(16, 0))
         self.show_home()
@@ -260,20 +297,57 @@ class Reader(TkinterDnD.Tk):
             row = tk.Frame(self.recent_list, bg=PANEL)
             row.pack(fill="x", pady=1)
             tk.Label(row, text=Path(path).suffix[1:].upper(), width=5, bg=PANEL,
-                     fg=AMBER, font=("Segoe UI", 9, "bold")).pack(side="left", padx=8)
+                     fg=ACCENT, font=("Segoe UI", 9, "bold")).pack(side="left", padx=8)
             tk.Label(row, text=f"Pág. {page + 1}", fg=MUTED, bg=PANEL).pack(side="right", padx=12)
             tk.Button(row, text=Path(path).name, command=lambda p=path: self.open_book(p),
                       anchor="w", bd=0, relief="flat", bg=PANEL, fg=INK,
                       activebackground=SURFACE, activeforeground=INK, pady=5,
                       cursor="hand2").pack(side="left", fill="x", expand=True)
 
+        rows = self.db.execute("SELECT path, page, name FROM bookmarks WHERE name <> '' "
+                               "ORDER BY name COLLATE NOCASE, path, page")
+        self.library_marks = [(path, page, name, search_text(name)) for path, page, name in rows]
+        paths = {path for path, _, _, _ in self.library_marks}
+        filenames = {}
+        for path in paths:
+            key = Path(path).name.casefold()
+            filenames[key] = filenames.get(key, 0) + 1
+        self.scene_books = {path: (path if filenames[Path(path).name.casefold()] > 1 else Path(path).name)
+                            for path in paths}
+        self.filter_library()
+
+    def filter_library(self, *_):
+        query = search_text(self.library_query.get().strip())
+        self.scenes.delete(*self.scenes.get_children())
+        if not query:
+            self.scene_panel.pack_forget()
+            self.recent_list.pack(fill="x", pady=(12, 0))
+            return
+        self.recent_list.pack_forget()
+        self.scene_panel.pack(fill="x", pady=(8, 0))
+        count = 0
+        for i, (path, page, name, folded) in enumerate(self.library_marks):
+            if query in folded:
+                self.scenes.insert("", "end", iid=str(i), values=(name, self.scene_books[path], page + 1))
+                count += 1
+        self.scene_status.configure(text=f"Escenas encontradas: {count}" if count else "Sin coincidencias")
+
+    def click_library_scene(self, event):
+        if self.scenes.identify_region(event.x, event.y) in ("tree", "cell"):
+            self.open_library_scene(self.scenes.identify_row(event.y))
+
+    def open_library_scene(self, row):
+        if row:
+            path, page, _, _ = self.library_marks[int(row)]
+            self.open_book(path, bookmark_page=page)
+
     def label(self, parent, text, size=10):
         return tk.Label(parent, text=text, font=("Segoe UI", size), bg=PANEL, fg=INK)
 
     def button(self, parent, text, command, accent=False, side="left"):
         button = tk.Button(parent, text=text, command=command, relief="flat", bd=0,
-                           bg=AMBER if accent else SURFACE, fg=PAPER if accent else INK,
-                           activebackground="#e6ae55" if accent else "#54485b", activeforeground=PAPER if accent else INK, padx=10, pady=5, cursor="hand2")
+                           bg=ACCENT if accent else SURFACE, fg=PAPER if accent else INK,
+                           activebackground="#a3ffe6" if accent else "#414c70", activeforeground=PAPER if accent else INK, padx=10, pady=5, cursor="hand2")
         button.pack(side=side, padx=2)
         return button
 
@@ -297,11 +371,16 @@ class Reader(TkinterDnD.Tk):
         if not rows:
             self.menu.add_command(label="Sin lecturas recientes", state="disabled")
 
-    def open_book(self, path):
+    def open_book(self, path, *, bookmark_page=None):
         try:
             book = Book(path)
         except Exception as exc:
             messagebox.showerror("No se pudo abrir el archivo", str(exc), parent=self)
+            return
+        if bookmark_page is not None and not 0 <= bookmark_page < book.count:
+            book.close()
+            messagebox.showwarning("Marcador fuera de rango",
+                                   "La página guardada ya no existe en este archivo.", parent=self)
             return
         if self.book:
             self.book.close()
@@ -322,7 +401,8 @@ class Reader(TkinterDnD.Tk):
         self.bottom.pack(side="bottom", fill="x")
         self.body.pack(expand=True, fill="both")
         self.title(f"{book.path.name} · B-Reader")
-        self.go(self.index)
+        self.canvas.focus_set()
+        self.go(self.index if bookmark_page is None else bookmark_page, bookmark=bookmark_page is not None)
 
     def load_bookmarks(self, reset_query=False):
         rows = self.db.execute("SELECT page, name FROM bookmarks WHERE path=? AND page < ? ORDER BY page",
@@ -356,6 +436,9 @@ class Reader(TkinterDnD.Tk):
                 self.toggle_bookmarks()
             self.search_entry.focus_set()
             self.search_entry.selection_range(0, "end")
+        else:
+            self.library_entry.focus_set()
+            self.library_entry.selection_range(0, "end")
 
     def toggle_bookmarks(self):
         if not self.book:
@@ -365,7 +448,7 @@ class Reader(TkinterDnD.Tk):
             self.bookmark_button.configure(bg=SURFACE, fg=INK)
         else:
             self.bookmark_panel.grid(row=1, column=3, sticky="ns")
-            self.bookmark_button.configure(bg=AMBER, fg=PAPER)
+            self.bookmark_button.configure(bg=ACCENT, fg=PAPER)
             self.load_bookmarks()
             self.update_bookmark_controls()
 
@@ -473,7 +556,7 @@ class Reader(TkinterDnD.Tk):
 
     def update_mode_buttons(self):
         for button, active in ((self.double_button, self.double), (self.manga_button, self.manga)):
-            button.configure(bg=AMBER if active else SURFACE, fg=PAPER if active else INK)
+            button.configure(bg=ACCENT if active else SURFACE, fg=PAPER if active else INK)
         self.left_button.configure(text="‹ Siguiente" if self.manga else "‹ Anterior")
         self.right_button.configure(text="Anterior ›" if self.manga else "Siguiente ›")
 
@@ -481,7 +564,7 @@ class Reader(TkinterDnD.Tk):
         if not self.book:
             return
         self.show_thumbs = not self.show_thumbs
-        self.thumbs_button.configure(bg=AMBER if self.show_thumbs else SURFACE,
+        self.thumbs_button.configure(bg=ACCENT if self.show_thumbs else SURFACE,
                                      fg=PAPER if self.show_thumbs else INK)
         if self.show_thumbs:
             self.rail.grid(row=1, column=0, sticky="ns")
@@ -524,7 +607,7 @@ class Reader(TkinterDnD.Tk):
         missing = []
         for i in visible:
             y = i * 140
-            color = AMBER if i in self.pages() else MUTED
+            color = ACCENT if i in self.pages() else MUTED
             self.thumbs.create_rectangle(7, y+4, 109, y+136, fill=SURFACE,
                                          outline=color if i in self.pages() else PANEL)
             self.thumbs.create_text(58, y+124, text=str(i+1), fill=color)
@@ -561,7 +644,7 @@ class Reader(TkinterDnD.Tk):
         if self.book:
             end = self.progress.winfo_width() * (self.pages()[-1] + 1) / self.book.count
             start, stop = (self.progress.winfo_width() - end, self.progress.winfo_width()) if self.manga else (0, end)
-            self.progress.create_rectangle(start, 0, stop, 2, fill=AMBER, outline="")
+            self.progress.create_rectangle(start, 0, stop, 2, fill=ACCENT, outline="")
 
     def navigation(self):
         self.update_progress()
