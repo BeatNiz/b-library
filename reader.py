@@ -57,6 +57,7 @@ from catalog import Catalog
 from collection import Collection
 from folder_settings import SettingsDialog
 from ht_editor import LetteringEditor
+from image_converter import ImageConverter
 from pdf_editor import PdfEditor
 from theme import ASSETS, ButtonGlyph, apply_theme, glyph
 
@@ -476,12 +477,22 @@ class Reader(QMainWindow):
         self.pe_tab.setAccessibleName("PE · PDF Editor")
         self.pe_tab.setToolTip(self.pe_tab.accessibleName())
         self.pe_tab.clicked.connect(self.select_pdf_editor)
+        self.converter = ImageConverter()
+        self.tabs.setTabVisible(self.tabs.addTab(self.converter, "Conversor"), False)
+        self.converter_tab = QPushButton("Conversor")
+        self.converter_tab.setObjectName("converterTab")
+        self.converter_tab.setIcon(glyph("transfer"))
+        self.converter_tab.setCheckable(True)
+        self.converter_tab.setAccessibleName("Conversor de imágenes")
+        self.converter_tab.setToolTip("Crear un CBZ, CBR o PDF a partir de imágenes")
+        self.converter_tab.clicked.connect(self.select_converter)
         corner = QWidget()
         group = QHBoxLayout(corner)
         group.setContentsMargins(0, 0, 0, 0)
         group.setSpacing(5)
         group.addWidget(self.ht_tab)
         group.addWidget(self.pe_tab)
+        group.addWidget(self.converter_tab)
         self.tabs.setCornerWidget(corner, Qt.TopRightCorner)
         self.collection.pdf_requested.connect(self.edit_pdf)
         self.favorites.pdf_requested.connect(self.edit_pdf)
@@ -647,6 +658,10 @@ class Reader(QMainWindow):
                 self.home()
             self.select_studio()
 
+    def select_converter(self):
+        self.tabs.setCurrentWidget(self.converter)
+        self.converter_tab.setChecked(True)
+
     def select_pdf_editor(self):
         self.tabs.setCurrentWidget(self.pe)
         self.pe_tab.setChecked(True)
@@ -659,7 +674,8 @@ class Reader(QMainWindow):
 
     def update_library_bar(self):
         current = self.tabs.currentWidget()
-        specialist = current in (self.ht, self.pe)
+        specialist = current in (self.ht, self.pe, self.converter)
+        self.converter_tab.setChecked(current is self.converter)
         self.ht_tab.setChecked(current is self.ht)
         self.pe_tab.setChecked(current is self.pe)
         self.pick_button.setVisible(not specialist)
@@ -795,7 +811,7 @@ class Reader(QMainWindow):
             self.reload_scenes()
 
     def pick(self):
-        if not self.book and self.tabs.currentWidget() in (self.ht, self.pe):
+        if not self.book and self.tabs.currentWidget() in (self.ht, self.pe, self.converter):
             self.tabs.currentWidget().pick()
             return
         path, _ = QFileDialog.getOpenFileName(
@@ -1115,7 +1131,7 @@ class Reader(QMainWindow):
             self.pe.query.setFocus()
             self.pe.query.selectAll()
             return
-        if not self.book and self.tabs.currentWidget() is self.ht:
+        if not self.book and self.tabs.currentWidget() in (self.ht, self.converter):
             return
         if not self.book:
             if self.tabs.currentWidget() in (self.collection, self.favorites):
@@ -1175,6 +1191,10 @@ class Reader(QMainWindow):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
+        if not self.book and self.tabs.currentWidget() is self.converter:
+            self.converter.add_paths([u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()])
+            event.acceptProposedAction()
+            return
         for url in event.mimeData().urls():
             if url.isLocalFile():
                 if not self.book and self.tabs.currentWidget() in (self.ht, self.pe):
@@ -1190,6 +1210,7 @@ class Reader(QMainWindow):
             return
         self.ht.release()
         self.pe.release()
+        self.converter.release()
         self.draw_timer.stop()
         self.thumb_timer.stop()
         if self.book:

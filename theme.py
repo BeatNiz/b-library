@@ -97,6 +97,9 @@ QMainWindow,QDialog,QMessageBox,QFileDialog,QWidget#body {background:#10151c;}
 QFrame#bar {background:#191f28;border:1px solid #303841;border-radius:10px;}
 QFrame#panel,QWidget#folders {background:#1a2029;border:1px solid #323b46;border-radius:9px;}
 QLabel {background:transparent;}
+QFrame#converterHeader {background:#282635;border:1px solid #51495f;border-left:4px solid #baa4e0;border-radius:6px;}
+QPushButton#converterTab {background:#322d41;color:#e9dbff;border:1px solid #776787;border-radius:6px;padding:4px 10px;font-weight:bold;}
+QPushButton#converterTab:hover,QPushButton#converterTab:checked {background:#4c405f;color:#f5edff;border-color:#c2aade;}
 QPushButton#pdfTab {background:#392d26;color:#ffe0b9;border:1px solid #a07751;border-radius:6px;padding:4px 18px;font-weight:bold;}
 QPushButton#pdfTab:hover,QPushButton#pdfTab:checked {background:#624731;color:#fff1d8;border-color:#f1bf8e;}
 QFrame#pdfHeader {background:#302b2a;border:1px solid #54463a;border-left:4px solid #e6b97d;border-radius:6px;}

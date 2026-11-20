@@ -72,6 +72,12 @@ La pestaña **PE**, junto a **HT**, abre el lector dedicado a PDF. También pued
 - En **Documento** puedes girar, mover o eliminar la página actual e imprimir el documento o un intervalo.
 - **Guardar copia…** guarda los cambios como PDF con sus anotaciones y texto original. Los cambios quedan en memoria hasta guardar. Puedes volver a abrir la copia en PE u otro lector.
 
+## Conversor de imágenes
+
+En **Conversor**, junto a **PE**, añade imágenes sueltas o carpetas. También puedes arrastrar varias carpetas y archivos desde el Explorador. **Incluir subcarpetas** controla el alcance de cada nueva incorporación. Cada grupo se añade al final en orden natural (2 antes de 10). Revisa la columna **Página**, usa **Subir** o **Bajar** para reordenar una imagen y **Quitar** para retirar la selección.
+
+Selecciona **CBZ**, **CBR** o **PDF** y pulsa **Crear archivo…**. Cada imagen aporta una página. Se admiten PNG, JPG/JPEG, JFIF, WebP, BMP, GIF, TIFF y AVIF. En imágenes animadas o de varias páginas, el lector muestra el primer fotograma. El PDF usa ese mismo fotograma, aplica la orientación y compone la transparencia sobre blanco. Los cómics conservan las imágenes compatibles originales y convierten AVIF en PNG. El CBR usa [RAR 5 en modo almacenamiento](https://www.rarlab.com/technote.htm) y puede crearse sin instalar WinRAR.
+
 ## Controles
 
 | Acción | Control |
