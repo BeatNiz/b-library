@@ -342,7 +342,11 @@ class Collection(QWidget):
         self.favorites = favorites
         self.group = ""
         self.view_key = "favorites/view" if favorites else "catalog/view"
-        self.settings = QSettings("BeatNiz", "B-Reader")
+        self.settings = QSettings("BeatNiz", "B-Library")
+        if not self.settings.contains(self.view_key):
+            old_settings = QSettings("BeatNiz", "B-Reader")
+            if old_settings.contains(self.view_key):
+                self.settings.setValue(self.view_key, old_settings.value(self.view_key))
         self.cover_cache = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 10, 0, 0)
@@ -706,7 +710,7 @@ class Collection(QWidget):
         if recycle:
             box.setText(f"¿Enviar {target} a la Papelera de reciclaje?")
             box.setInformativeText(
-                "Se moverán los archivos originales y se retirarán sus accesos de B-Reader."
+                "Se moverán los archivos originales y se retirarán sus accesos de B-Library."
             )
         else:
             box.setText(f"¿Dejar de gestionar {target}?")

@@ -1,6 +1,8 @@
 import ctypes
 import os
 import sqlite3
+from contextlib import closing
+from tempfile import TemporaryDirectory
 import sys
 import unicodedata
 from pathlib import Path
@@ -348,15 +350,33 @@ class Scenes(QFrame):
         )
 
 
+def library_database():
+    root = Path(os.environ.get("LOCALAPPDATA", Path.home()))
+    target = root / "B-Library" / "lecturas.sqlite3"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    previous = root / "B-Reader" / target.name
+    if not target.exists() and previous.is_file():
+        # Publish a complete SQLite snapshot, including committed WAL pages, on first launch.
+        with TemporaryDirectory(dir=target.parent) as temp:
+            snapshot = Path(temp) / target.name
+            with closing(sqlite3.connect(previous.as_uri() + "?mode=ro", uri=True)) as src:
+                with closing(sqlite3.connect(snapshot)) as dst:
+                    src.backup(dst)
+            try:
+                snapshot.rename(target)
+            except FileExistsError:
+                # Another Windows instance finished migration first.
+                pass
+    return target
+
+
 class Reader(QMainWindow):
     def __init__(self):
         super().__init__()
         self.resize(1040, 740)
         self.setMinimumSize(760, 440)
         self.setAcceptDrops(True)
-        data = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "B-Reader"
-        data.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(data / "lecturas.sqlite3")
+        self.db = sqlite3.connect(library_database())
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             self.db.execute(
@@ -393,7 +413,7 @@ class Reader(QMainWindow):
         mark = label("")
         mark.setPixmap(self.windowIcon().pixmap(34, 34))
         bar.addWidget(mark)
-        bar.addWidget(label("B-Reader", "brand"))
+        bar.addWidget(label("B-Library", "brand"))
         bar.addStretch()
         self.pick_button = button("Abrir…", self.pick, symbol="open")
         self.pick_button.setToolTip("Abrir un libro (Ctrl+O)")
@@ -558,7 +578,7 @@ class Reader(QMainWindow):
         self.collection.reload()
         self.favorites.reload()
         self.transfer.show()
-        self.setWindowTitle("Biblioteca · B-Reader")
+        self.setWindowTitle("Biblioteca · B-Library")
         self.pick_button.show()
         for b in (self.home_button, self.full_button):
             b.hide()
@@ -723,7 +743,7 @@ class Reader(QMainWindow):
         ).fetchone() or (0, 0)
         self.manga.setChecked(bool(mode[0]))
         self.double.setChecked(bool(mode[1]))
-        self.setWindowTitle(f"{book.path.name} · B-Reader")
+        self.setWindowTitle(f"{book.path.name} · B-Library")
         self.reload_marks(True)
         self.thumbs.clear()
         self.loaded_thumbs = set()
@@ -1049,9 +1069,9 @@ class Reader(QMainWindow):
 
 if __name__ == "__main__":
     if sys.platform == "win32":
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("BeatNiz.BReader")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("BeatNiz.BLibrary")
     app = QApplication(sys.argv)
-    app.setApplicationName("B-Reader")
+    app.setApplicationName("B-Library")
     apply_theme(app)
     window = Reader()
     window.show()

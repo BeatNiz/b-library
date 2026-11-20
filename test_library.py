@@ -1,6 +1,8 @@
 """Library navigation and management using an isolated reading profile."""
 
 import os
+import sqlite3
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,7 +21,33 @@ from PySide6.QtWidgets import (
     QPushButton,
 )
 
-from reader import Reader
+from reader import Reader, library_database
+
+
+class ProfileMigrationTests(unittest.TestCase):
+    def test_migrate_committed_history_once(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, LOCALAPPDATA=temp):
+            old = Path(temp) / "B-Reader" / "lecturas.sqlite3"
+            old.parent.mkdir()
+            with closing(sqlite3.connect(old)) as source:
+                source.execute("PRAGMA journal_mode=WAL")
+                source.execute("CREATE TABLE bookmarks(name TEXT)")
+                source.execute("INSERT INTO bookmarks VALUES('Escena guardada')")
+                source.commit()
+                target = library_database()
+                self.assertEqual(target.parent.name, "B-Library")
+                with closing(sqlite3.connect(target)) as migrated:
+                    self.assertEqual(
+                        migrated.execute("SELECT name FROM bookmarks").fetchone(),
+                        ("Escena guardada",),
+                    )
+                    migrated.execute("INSERT INTO bookmarks VALUES('Nueva escena')")
+                    migrated.commit()
+                with closing(sqlite3.connect(library_database())) as reopened:
+                    self.assertEqual(
+                        reopened.execute("SELECT COUNT(*) FROM bookmarks").fetchone(), (2,)
+                    )
+                self.assertEqual(source.execute("SELECT COUNT(*) FROM bookmarks").fetchone(), (1,))
 
 
 class LibraryTests(unittest.TestCase):

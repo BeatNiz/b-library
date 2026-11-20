@@ -1,4 +1,4 @@
-# B-Reader
+# B-Library
 
 Lector de PDF y cómics CBR/CBZ para Windows. Abre el ejecutable y arrastra un libro a la ventana, o pulsa **Abrir…**. La biblioteca abre en **Mi colección**. Desde el lector puedes volver con **Biblioteca**.
 
@@ -47,7 +47,7 @@ En **Marcadores**, pulsa **Marcar pág.** para guardarla o **Quitar pág.** para
 
 El indicador ámbar muestra el avance por el libro. F11 oculta la cabecera para dejar más espacio a la página. Una caché de hasta ocho vistas y 64 MiB por libro agiliza el regreso a páginas ya renderizadas.
 
-El zoom se aplica sobre el ajuste elegido. En los cómics se ordenan las imágenes por nombre y número para que la página 2 aparezca antes que la 10. Admite JPEG, PNG, WebP, BMP, TIFF y GIF. El historial se guarda en `%LOCALAPPDATA%\B-Reader`.
+El zoom se aplica sobre el ajuste elegido. En los cómics se ordenan las imágenes por nombre y número para que la página 2 aparezca antes que la 10. Admite JPEG, PNG, WebP, BMP, TIFF y GIF. Al abrir B-Library por primera vez, se copia automáticamente la biblioteca local de B-Reader y se recuperan sus preferencias de vista. El historial se guarda en `%LOCALAPPDATA%\B-Library`.
 
 ## Generar el ejecutable
 
@@ -57,7 +57,7 @@ En Windows x64 con Python 3.13 y UnRAR de RARLAB, ejecuta desde esta carpeta con
 powershell -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-El script crea un entorno local, instala las versiones de `requirements.txt` y genera **dist\B-Reader.exe**. Busca UnRAR en la instalación estándar de WinRAR. Para otra ubicación, agrega `-Unrar "D:\Herramientas\UnRAR.exe"` al comando. El ejecutable incluye Python, PDFium y UnRAR para poder copiarlo a otro equipo Windows x64.
+El script crea un entorno local, instala las versiones de `requirements.txt` y genera **dist\B-Library.exe**. Busca UnRAR en la instalación estándar de WinRAR. Para otra ubicación, agrega `-Unrar "D:\Herramientas\UnRAR.exe"` al comando. El ejecutable incluye Python, PDFium y UnRAR para poder copiarlo a otro equipo Windows x64.
 
 Para ejecutar desde el código después de compilar:
 
