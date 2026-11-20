@@ -57,6 +57,7 @@ from catalog import Catalog
 from collection import Collection
 from folder_settings import SettingsDialog
 from ht_editor import LetteringEditor
+from pdf_editor import PdfEditor
 from theme import ASSETS, ButtonGlyph, apply_theme, glyph
 
 
@@ -465,7 +466,25 @@ class Reader(QMainWindow):
         self.ht_tab.setAccessibleName("HT · Herramientas para Tradumaquetas")
         self.ht_tab.setToolTip(self.ht_tab.accessibleName())
         self.ht_tab.clicked.connect(self.select_studio)
-        self.tabs.setCornerWidget(self.ht_tab, Qt.TopRightCorner)
+        self.pe = PdfEditor()
+        self.tabs.setTabVisible(self.tabs.addTab(self.pe, "PE"), False)
+        self.pe_tab = QPushButton("PE")
+        self.pe_tab.setObjectName("pdfTab")
+        self.pe_tab.setIcon(glyph("details", "active"))
+        self.pe_tab.setCheckable(True)
+        self.pe_tab.setShortcut("Alt+P")
+        self.pe_tab.setAccessibleName("PE · PDF Editor")
+        self.pe_tab.setToolTip(self.pe_tab.accessibleName())
+        self.pe_tab.clicked.connect(self.select_pdf_editor)
+        corner = QWidget()
+        group = QHBoxLayout(corner)
+        group.setContentsMargins(0, 0, 0, 0)
+        group.setSpacing(5)
+        group.addWidget(self.ht_tab)
+        group.addWidget(self.pe_tab)
+        self.tabs.setCornerWidget(corner, Qt.TopRightCorner)
+        self.collection.pdf_requested.connect(self.edit_pdf)
+        self.favorites.pdf_requested.connect(self.edit_pdf)
         self.collection.letter_requested.connect(self.edit_in_studio)
         self.favorites.letter_requested.connect(self.edit_in_studio)
         self.tabs.setIconSize(QSize(18, 18))
@@ -607,10 +626,7 @@ class Reader(QMainWindow):
         self.stack.setCurrentWidget(self.tabs)
         self.collection.reload()
         self.favorites.reload()
-        studio = self.tabs.currentWidget() is self.ht
-        self.transfer.setVisible(not studio)
-        self.setWindowTitle("HT · B-Library" if studio else "Biblioteca · B-Library")
-        self.pick_button.setVisible(not studio)
+        self.update_library_bar()
         for b in (self.home_button, self.full_button):
             b.hide()
         self.reload_scenes()
@@ -631,16 +647,32 @@ class Reader(QMainWindow):
                 self.home()
             self.select_studio()
 
+    def select_pdf_editor(self):
+        self.tabs.setCurrentWidget(self.pe)
+        self.pe_tab.setChecked(True)
+
+    def edit_pdf(self, path):
+        if self.pe.open_document(path):
+            if self.book:
+                self.home()
+            self.select_pdf_editor()
+
+    def update_library_bar(self):
+        current = self.tabs.currentWidget()
+        specialist = current in (self.ht, self.pe)
+        self.ht_tab.setChecked(current is self.ht)
+        self.pe_tab.setChecked(current is self.pe)
+        self.pick_button.setVisible(not specialist)
+        self.transfer.setVisible(not specialist)
+        section = self.tabs.tabText(self.tabs.currentIndex()) if specialist else "Biblioteca"
+        self.setWindowTitle(f"{section} · B-Library")
+
     def library_tab_changed(self, index):
         for i, symbol in enumerate(("library", "favorite", "scenes")):
             self.tabs.setTabIcon(i, glyph(symbol, "active" if index == i else "idle"))
         tab = self.tabs.widget(index)
-        studio = tab is self.ht
-        self.ht_tab.setChecked(studio)
         if not self.book:
-            self.pick_button.setVisible(not studio)
-            self.transfer.setVisible(not studio)
-            self.setWindowTitle("HT · B-Library" if studio else "Biblioteca · B-Library")
+            self.update_library_bar()
         if tab is self.collection:
             self.collection.group = ""
             self.collection.reload()
@@ -763,8 +795,8 @@ class Reader(QMainWindow):
             self.reload_scenes()
 
     def pick(self):
-        if not self.book and self.tabs.currentWidget() is self.ht:
-            self.ht.pick()
+        if not self.book and self.tabs.currentWidget() in (self.ht, self.pe):
+            self.tabs.currentWidget().pick()
             return
         path, _ = QFileDialog.getOpenFileName(
             self,
@@ -1067,6 +1099,10 @@ class Reader(QMainWindow):
                 self.reload_scenes()
 
     def jump(self):
+        if not self.book and self.tabs.currentWidget() is self.pe:
+            self.pe.number.setFocus()
+            self.pe.number.selectAll()
+            return
         if self.book:
             value, ok = QInputDialog.getInt(
                 self, "Ir a página", "Página", self.index + 1, 1, self.book.count
@@ -1075,6 +1111,10 @@ class Reader(QMainWindow):
                 self.go(value - 1)
 
     def focus_search(self):
+        if not self.book and self.tabs.currentWidget() is self.pe:
+            self.pe.query.setFocus()
+            self.pe.query.selectAll()
+            return
         if not self.book and self.tabs.currentWidget() is self.ht:
             return
         if not self.book:
@@ -1137,18 +1177,19 @@ class Reader(QMainWindow):
     def dropEvent(self, event):
         for url in event.mimeData().urls():
             if url.isLocalFile():
-                if not self.book and self.tabs.currentWidget() is self.ht:
-                    self.ht.open_document(url.toLocalFile())
+                if not self.book and self.tabs.currentWidget() in (self.ht, self.pe):
+                    self.tabs.currentWidget().open_document(url.toLocalFile())
                 else:
                     self.open_book(url.toLocalFile())
                 event.acceptProposedAction()
                 break
 
     def closeEvent(self, event):
-        if not self.ht.may_leave():
+        if not self.ht.may_leave() or not self.pe.may_leave():
             event.ignore()
             return
         self.ht.release()
+        self.pe.release()
         self.draw_timer.stop()
         self.thumb_timer.stop()
         if self.book:

@@ -429,6 +429,7 @@ class Collection(QWidget):
     reading_changed = Signal()
     opened = Signal(str)
     letter_requested = Signal(str)
+    pdf_requested = Signal(str)
     changed = Signal()
 
     def __init__(self, catalog, *, favorites=False):
@@ -963,6 +964,10 @@ class Collection(QWidget):
     def fill_actions(self, menu, paths):
         if len(paths) == 1:
             menu.addAction(glyph("open"), "Abrir", lambda: self.opened.emit(paths[0]))
+            if Path(paths[0]).suffix.lower() == ".pdf":
+                menu.addAction(
+                    glyph("details"), "Abrir en PE…", lambda: self.pdf_requested.emit(paths[0])
+                )
             menu.addAction(
                 glyph("edit"), "Abrir en HT…", lambda: self.letter_requested.emit(paths[0])
             )

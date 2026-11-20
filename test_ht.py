@@ -55,7 +55,10 @@ class StudioTests(unittest.TestCase):
         QTest.mouseClick(w.ht_tab, Qt.LeftButton)
         self.app.processEvents()
         self.assertIs(w.tabs.currentWidget(), ht)
-        self.assertGreater(w.ht_tab.geometry().left(), w.tabs.tabBar().geometry().right())
+        self.assertGreater(
+            w.ht_tab.mapTo(w.tabs, w.ht_tab.rect().topLeft()).x(),
+            w.tabs.tabBar().geometry().right(),
+        )
         w.tabs.setCurrentWidget(w.collection)
         menu = QMenu()
         w.collection.fill_actions(menu, [str(self.source)])

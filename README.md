@@ -63,6 +63,15 @@ Entra en **HT**, en el extremo derecho de las pestañas, o usa **Abrir en HT…*
 
 La paleta inicial incluye Comic Neue, Bangers y Kalam junto con siete familias de Windows. **Añadir fuente…** permite incorporar otras familias instaladas y recuerda la selección. Al abrir un proyecto en otro equipo, instala sus fuentes adicionales para reproducir la misma rotulación. Las tres fuentes incluidas se distribuyen bajo la SIL Open Font License, disponible junto a cada archivo en `assets/fonts`.
 
+## PE · PDF Editor
+
+La pestaña **PE**, junto a **HT**, abre el lector dedicado a PDF. También puedes usar **Abrir en PE…** en el menú de un PDF de la biblioteca. Navega con las miniaturas, el número de página (**Ctrl+G**) o el **Índice** cuando el documento lo incluya. El zoom permite ajustar la página completa, el ancho o un porcentaje.
+
+- Usa **Ctrl+F** para buscar en todo el documento y las flechas para recorrer las coincidencias. La búsqueda y la copia requieren una capa de texto.
+- Con **Seleccionar**, arrastra sobre un pasaje y pulsa **Copiar**. Con **Resaltar**, arrastra sobre el área que quieras marcar. Para comentar, elige **Nota** y pulsa sobre la página. **Anotaciones…** muestra las notas y los resaltados de esa página y permite quitarlos.
+- En **Documento** puedes girar, mover o eliminar la página actual e imprimir el documento o un intervalo.
+- **Guardar copia…** guarda los cambios como PDF con sus anotaciones y texto original. Los cambios quedan en memoria hasta guardar. Puedes volver a abrir la copia en PE u otro lector.
+
 ## Controles
 
 | Acción | Control |
