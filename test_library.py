@@ -1,6 +1,7 @@
 """Library navigation and management using an isolated reading profile."""
 
 import io
+import json
 import zipfile
 import os
 import sqlite3
@@ -12,6 +13,7 @@ from unittest.mock import patch
 
 from PySide6.QtCore import QEvent, QSettings, Qt
 from PySide6.QtTest import QTest
+from bibliography_dialog import BibliographyDialog
 from collection import FAVORITE
 from PySide6.QtWidgets import (
     QApplication,
@@ -169,6 +171,89 @@ class LibraryTests(unittest.TestCase):
             (str(renamed), "Escena", "Viaje"),
         )
         self.assertEqual(w.catalog.next_volume(books[0]), str(renamed))
+
+    def test_edit_bibliography_and_resume_from_the_collection(self):
+        w = self.window
+        book = self.root / "archivo-007.cbz"
+        image = io.BytesIO()
+        Image.new("RGB", (8, 8)).save(image, format="PNG")
+        with zipfile.ZipFile(book, "w") as archive:
+            for n in range(4):
+                archive.writestr(f"{n}.png", image.getvalue())
+        w.catalog.add([book])
+        menu = QMenu()
+        w.collection.fill_actions(menu, [str(book)])
+        action = next(a for a in menu.actions() if a.text() == "Ficha bibliográfica…")
+
+        def edit(dialog):
+            self.assertEqual(dialog.page.maximum(), 4)
+            dialog.inputs["title"].setText("Órbita perdida")
+            dialog.inputs["work_type"].setCurrentText("Manga")
+            dialog.inputs["publisher"].setText("Luna")
+            dialog.inputs["publication_date"].setText("2023-02-29")
+            with patch.object(QMessageBox, "warning") as warning:
+                dialog.accept()
+                warning.assert_called_once()
+            self.assertFalse(w.catalog.bibliography(book)[0]["title"])
+            dialog.inputs["publication_date"].setText("2024-02-29")
+            dialog.page.setValue(3)
+            self.assertEqual(dialog.state.currentText(), "En lectura")
+            dialog.accept()
+            return dialog.result()
+
+        with patch.object(BibliographyDialog, "exec", edit):
+            action.trigger()
+        self.assertEqual(w.catalog.recents(), [])
+        for query in ("orbita", "archivo 7"):
+            w.collection.title_query.setText(query)
+            self.assertEqual(w.collection.model.item(0).text(), "Órbita perdida")
+        w.open_book(str(book))
+        self.assertEqual(w.index, 2)
+        self.assertIn("Órbita perdida", w.windowTitle())
+        w.home()
+        self.assertEqual(w.seen.topLevelItem(0).text(0), "Órbita perdida")
+        before = w.db.execute("SELECT * FROM recent").fetchall()
+        dialog = BibliographyDialog(w.catalog, book)
+        self.assertEqual(dialog.page.value(), 3)
+        self.assertEqual(dialog.inputs["publisher"].text(), "Luna")
+        dialog.inputs["publisher"].setText("Sol")
+        dialog.state.setCurrentText("Terminado")
+        dialog.accept()
+        self.assertEqual(w.db.execute("SELECT * FROM recent").fetchall(), before)
+        self.assertEqual(w.catalog.bibliography(book)[1:], (2, 3))
+        book.unlink()
+        dialog = BibliographyDialog(w.catalog, book)
+        dialog.state.setCurrentText("Sin empezar")
+        dialog.reject()
+        self.assertEqual(w.catalog.bibliography(book)[1:], (2, 3))
+        dialog = BibliographyDialog(w.catalog, book)
+        dialog.state.setCurrentText("Sin empezar")
+        dialog.accept()
+        self.assertEqual(w.catalog.bibliography(book)[1:], (0, 0))
+        self.assertEqual(w.catalog.recents(), [(str(book), 0)])
+
+    def test_bibliography_backup_versions(self):
+        w = self.window
+        book = self.root / "Tomo 1.cbz"
+        book.touch()
+        w.catalog.add([book])
+        fields, _, _ = w.catalog.bibliography(book)
+        fields.update(title="El viaje", publisher="Sur", publication_date="1989-03", isbn="00123")
+        w.catalog.save_bibliography(book, fields, 1, 2)
+        copy = self.root / "biblioteca.blibrary"
+        export_library(w.db, copy)
+        tables = read_backup(copy)
+        new = self.root / "otro.cbz"
+        restore_library(w.db, tables, {book: new})
+        self.assertEqual(w.catalog.bibliography(new), (fields, 1, 2))
+        legacy = json.loads(copy.read_text("utf8"))
+        legacy["version"] = 1
+        legacy["tables"]["library_files"][0] = legacy["tables"]["library_files"][0][:5]
+        copy.write_text(json.dumps(legacy), "utf8")
+        restore_library(w.db, read_backup(copy), {})
+        blank, state, page = w.catalog.bibliography(book)
+        self.assertFalse(any(blank.values()))
+        self.assertEqual((state, page), (1, 2))
 
     def test_portable_backup_and_atomic_restore(self):
         w = self.window

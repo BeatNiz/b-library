@@ -68,6 +68,7 @@ from PySide6.QtWidgets import (
 
 from theme import ButtonGlyph, glyph
 from books import Book
+from bibliography_dialog import BibliographyDialog
 from catalog import Catalog, FORMATS, STATES, folder_name, matches_title, search_terms, volume_key
 from library_backup import export_library, read_backup, match_locations, restore_library
 
@@ -615,7 +616,7 @@ class Collection(QWidget):
     def reload_files(self):
         self.model.clear()
         self.model.setHorizontalHeaderLabels(
-            ["Archivo", "Formato", "Ubicación en Windows", "Estado"]
+            ["Título", "Formato", "Ubicación en Windows", "Estado"]
         )
         query = self.title_query.text().strip()
         terms = search_terms(query)
@@ -623,7 +624,7 @@ class Collection(QWidget):
         state = self.state_filter.currentIndex() - 1
         only_fav = self.favorites or self.only_favorites.isChecked()
         records = self.catalog.db.execute(
-            "SELECT f.path,f.favorite,f.read_state,f.volume_order,r.page FROM library_files f "
+            "SELECT f.path,f.favorite,f.read_state,f.volume_order,r.page,f.title FROM library_files f "
             "LEFT JOIN recent r ON f.path=r.path WHERE (?='' OR f.shelf=?) AND (?=-1 OR f.read_state=?) AND (?=0 OR f.favorite=1)",
             (self.group, self.group, state, state, only_fav),
         )
@@ -632,13 +633,13 @@ class Collection(QWidget):
             r
             for r in records
             if (not fmt or Path(r[0]).suffix.lower() == "." + fmt)
-            and (not query or matches_title(Path(r[0]).stem, terms))
+            and (not query or matches_title(f"{r[5]} {Path(r[0]).stem}", terms))
         ]
-        rows.sort(key=lambda r: volume_key((r[0], r[3] if series else None)))
+        rows.sort(key=lambda r: volume_key((r[0], r[3] if series else None), r[5]))
         icon = glyph("book")
-        for filename, favorite, read_state, _, page in rows:
+        for filename, favorite, read_state, _, page, title in rows:
             path = Path(filename)
-            name = QStandardItem(icon, path.stem)
+            name = QStandardItem(icon, title or path.stem)
             name.setData(str(path))
             name.setData(bool(favorite), FAVORITE)
             name.setToolTip(str(path))
@@ -753,6 +754,9 @@ class Collection(QWidget):
     def fill_actions(self, menu, paths):
         if len(paths) == 1:
             menu.addAction(glyph("open"), "Abrir", lambda: self.opened.emit(paths[0]))
+            menu.addAction(
+                glyph("edit"), "Ficha bibliográfica…", lambda: self.edit_bibliography(paths[0])
+            )
             menu.addSeparator()
         status = menu.addMenu("Estado de lectura")
         for idx, label in enumerate(STATES):
@@ -763,6 +767,10 @@ class Collection(QWidget):
         menu.addAction(glyph("remove"), "Dejar de gestionar…", lambda: self.forget(paths))
         menu.addSeparator()
         menu.addAction(glyph("delete"), "Borrar del dispositivo…", lambda: self.trash_files(paths))
+
+    def edit_bibliography(self, path):
+        if BibliographyDialog(self.catalog, path, self).exec() == QDialog.Accepted:
+            self.changed.emit()
 
     def mark_state(self, paths, state):
         self.catalog.set_state(paths, state)
@@ -892,7 +900,7 @@ class Collection(QWidget):
         volumes.setDragDropMode(QAbstractItemView.InternalMove)
         volumes.setDefaultDropAction(Qt.MoveAction)
         for path in self.catalog.volumes(shelf):
-            item = QListWidgetItem(Path(path).name, volumes)
+            item = QListWidgetItem(self.catalog.display_name(path), volumes)
             item.setData(Qt.UserRole, path)
             item.setToolTip(path)
         layout.addWidget(QLabel("Arrastra los tomos a su posición de lectura."))

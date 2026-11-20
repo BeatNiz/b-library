@@ -16,6 +16,8 @@ Las vistas de portadas muestran el formato y la última página leída. La selec
 
 En **Mi colección**, **Todos los archivos** muestra también los libros guardados en subcarpetas. Selecciona una carpeta del árbol para filtrar. Los botones **Importar archivos…** e **Importar carpeta…** permiten incorporar accesos; el segundo recorre el árbol completo y conserva su estructura. Las importaciones repetidas respetan los accesos existentes.
 
+Con clic derecho sobre un título, abre **Ficha bibliográfica…**. En **Obra** puedes editar el título, tipo de obra, autoría, ilustración, serie y tomo. **Publicación** reúne editorial, fecha (año, año-mes o fecha completa), edición, idioma, ISBN y notas. En **Lectura** puedes cambiar la página de reanudación y marcar la lectura como terminada. La biblioteca permite buscar por el título de la ficha o por el nombre original del archivo.
+
 La estrella de cada título se llena de amarillo al añadirlo a **Favoritos** y vuelve al contorno al retirarlo. En las vistas de portadas está en la esquina superior derecha. En lista y detalles está junto al nombre.
 
 En **Escenas y vistos**, activa **Gestionar escenas** para editar el nombre y las etiquetas de un marcador o eliminar varios. En **Vistos**, selecciona una lectura para continuar, selecciona varias para quitarlas o usa **Vaciar historial…**. Se conserva la página guardada. Los marcadores y el progreso de un título retirado vuelven a estar disponibles si lo importas en la misma ubicación.
@@ -36,7 +38,7 @@ Cada título muestra **Sin empezar**, **En lectura** o **Terminado**. La apertur
 
 Si moviste o renombraste un libro en Windows, abre su acceso o haz clic derecho y elige **Localizar archivo…**. Al seleccionar el original en su nueva ubicación, se actualizan los accesos, marcadores, historial y preferencias de lectura.
 
-En **Importar / Exportar → Guardar copia de seguridad…** se crea un archivo `.blibrary` con las carpetas, series, orden de lectura, favoritos, historial, modos y escenas con sus etiquetas. Los PDF, CBR y CBZ se trasladan por separado. **Restaurar copia de seguridad…** pide confirmación para reemplazar el catálogo actual. Si faltan archivos, puedes elegir una carpeta en este equipo; se revisan sus subcarpetas y se proponen coincidencias por nombre único. Las rutas ambiguas se pueden resolver después con **Localizar archivo…**.
+En **Importar / Exportar → Guardar copia de seguridad…** se crea un archivo `.blibrary` con las fichas bibliográficas, carpetas, series, orden de lectura, favoritos, historial, modos y escenas con sus etiquetas. Los PDF, CBR y CBZ se trasladan por separado. **Restaurar copia de seguridad…** pide confirmación para reemplazar el catálogo actual. Si faltan archivos, puedes elegir una carpeta en este equipo; se revisan sus subcarpetas y se proponen coincidencias por nombre único. Las rutas ambiguas se pueden resolver después con **Localizar archivo…**.
 
 ## Controles
 

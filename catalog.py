@@ -1,5 +1,6 @@
 """Virtual library and recoverable Windows file moves."""
 
+from datetime import date
 import ctypes
 import hashlib
 import os
@@ -12,6 +13,43 @@ FORMATS = {".pdf", ".cbr", ".cbz"}
 
 
 STATES = ("Sin empezar", "En lectura", "Terminado")
+
+
+# The column order is also the on-disk order in version 2 library backups.
+BIB_FIELDS = {
+    "title": "Título",
+    "work_type": "Tipo de obra",
+    "authors": "Autoría / guion",
+    "artists": "Ilustración",
+    "series_title": "Serie o colección",
+    "volume": "Tomo o número",
+    "publisher": "Editorial",
+    "publication_date": "Fecha de publicación",
+    "edition": "Edición",
+    "language": "Idioma",
+    "isbn": "ISBN",
+    "notes": "Notas",
+}
+WORK_TYPES = ("", "Cómic", "Manga", "Libro", "Otro")
+
+
+def validate_bibliography(fields):
+    if set(fields) != set(BIB_FIELDS) or any(
+        not isinstance(value, str) or "\0" in value for value in fields.values()
+    ):
+        raise ValueError("La ficha contiene campos inválidos.")
+    if fields["work_type"] not in WORK_TYPES:
+        raise ValueError("Selecciona un tipo de obra válido.")
+    value = fields["publication_date"]
+    if value:
+        try:
+            if not re.fullmatch(r"[0-9]{4}(?:-[0-9]{2}(?:-[0-9]{2})?)?", value):
+                raise ValueError
+            date.fromisoformat(value + {4: "-01-01", 7: "-01", 10: ""}[len(value)])
+        except ValueError:
+            raise ValueError(
+                "Introduce una fecha válida como AAAA, AAAA-MM o AAAA-MM-DD."
+            ) from None
 
 
 def search_terms(text):
@@ -31,9 +69,9 @@ def matches_title(title, terms):
     )
 
 
-def volume_key(row):
+def volume_key(row, title=""):
     path, position = row
-    name = Path(path).stem.casefold()
+    name = (title or Path(path).stem).casefold()
     natural = [int(chunk) if chunk.isdecimal() else chunk for chunk in re.split(r"(\d+)", name)]
     return (position is None, position or 0, natural, path.casefold())
 
@@ -94,6 +132,11 @@ class Catalog:
                 )
             if "volume_order" not in columns:
                 db.execute("ALTER TABLE library_files ADD COLUMN volume_order INTEGER")
+            for field in BIB_FIELDS:
+                if field not in columns:
+                    db.execute(
+                        f"ALTER TABLE library_files ADD COLUMN {field} TEXT NOT NULL DEFAULT ''"
+                    )
             if "is_series" not in {r[1] for r in db.execute("PRAGMA table_info(shelves)")}:
                 db.execute("ALTER TABLE shelves ADD COLUMN is_series INTEGER NOT NULL DEFAULT 0")
         self.recover()
@@ -142,6 +185,52 @@ class Catalog:
                     ((str(p),) for p in paths),
                 )
 
+    def bibliography(self, path):
+        row = self.db.execute(
+            f"SELECT {','.join(BIB_FIELDS)}, f.read_state, r.page FROM library_files f "
+            "LEFT JOIN recent r ON f.path=r.path WHERE f.path=?",
+            (str(path),),
+        ).fetchone()
+        if row is None:
+            raise ValueError("Este archivo ya no está en la colección.")
+        fields = dict(zip(BIB_FIELDS, row))
+        state, index = row[-2:]
+        return fields, state, index + 1 if state and index is not None else 0
+
+    def save_bibliography(self, path, fields, state, page):
+        validate_bibliography(fields)
+        if (
+            state not in range(len(STATES))
+            or type(page) is not int
+            or page < 0
+            or (not state and page)
+        ):
+            raise ValueError("Revisa el estado de lectura y la página.")
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            _, old_state, old_page = self.bibliography(path)
+            assignments = ", ".join(f"{key}=?" for key in BIB_FIELDS)
+            self.db.execute(
+                f"UPDATE library_files SET {assignments}, read_state=? WHERE path=?",
+                (*(fields[key] for key in BIB_FIELDS), state, str(path)),
+            )
+            if page and page != old_page:
+                self.db.execute(
+                    "INSERT INTO recent(path,page,used) VALUES(?,?,NULL) "
+                    "ON CONFLICT(path) DO UPDATE SET page=excluded.page",
+                    (str(path), page - 1),
+                )
+            elif not page and (old_page or old_state != state and state == 0):
+                self.db.execute(
+                    "UPDATE recent SET page=0 WHERE path=? COLLATE NOCASE", (str(path),)
+                )
+
+    def display_name(self, path):
+        row = self.db.execute(
+            "SELECT title FROM library_files WHERE path=?", (str(path),)
+        ).fetchone()
+        return row[0] if row and row[0] else Path(path).name
+
     def series(self):
         return {name for name, in self.db.execute("SELECT name FROM shelves WHERE is_series=1")}
 
@@ -151,9 +240,9 @@ class Catalog:
 
     def volumes(self, shelf):
         rows = self.db.execute(
-            "SELECT path,volume_order FROM library_files WHERE shelf=?", (shelf,)
+            "SELECT path,volume_order,title FROM library_files WHERE shelf=?", (shelf,)
         )
-        return [path for path, _ in sorted(rows, key=volume_key)]
+        return [row[0] for row in sorted(rows, key=lambda r: volume_key(r[:2], r[2]))]
 
     def order_volumes(self, shelf, paths):
         with self.db:

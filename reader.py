@@ -147,7 +147,7 @@ class Hero(QFrame):
     def set_latest(self, recent):
         self.path = recent[0] if recent else None
         self.caption = (
-            f"{Path(self.path).stem}   ·   Pág. {recent[1]+1}"
+            f"{recent[2] or Path(self.path).stem}   ·   Pág. {recent[1]+1}"
             if recent
             else "Organiza tus PDF, CBR y CBZ en carpetas."
         )
@@ -302,14 +302,18 @@ class Scenes(QFrame):
         path, page = item.data(0, Qt.UserRole)
         self.chosen.emit(path, page)
 
-    def reload(self, rows, reset=False):
+    def reload(self, rows, reset=False, titles=None):
         self.rows = [(p, i, name, tags(raw)) for p, i, name, raw in rows]
         paths = {row[0] for row in self.rows}
+        titles = {p: (titles or {}).get(p) or Path(p).name for p in paths}
         counts = {}
         for path in paths:
-            key = Path(path).name.casefold()
+            key = titles[path].casefold()
             counts[key] = counts.get(key, 0) + 1
-        self.titles = {p: p if counts[Path(p).name.casefold()] > 1 else Path(p).name for p in paths}
+        self.titles = {
+            p: f"{titles[p]} · {p}" if counts[titles[p].casefold()] > 1 else titles[p]
+            for p in paths
+        }
         values = {}
         for _, _, _, group in self.rows:
             values.update(group)
@@ -605,18 +609,21 @@ class Reader(QMainWindow):
             self.cover_timer.start(30)
 
     def reload_scenes(self):
-        self.search.reload(
-            self.db.execute(
-                "SELECT b.path,b.page,b.name,b.tags FROM bookmarks b JOIN library_files f ON f.path=b.path ORDER BY b.name,b.path,b.page"
-            )
-        )
+        rows = self.db.execute(
+            "SELECT b.path,b.page,b.name,b.tags,f.title FROM bookmarks b JOIN library_files f "
+            "ON f.path=b.path ORDER BY b.name,b.path,b.page"
+        ).fetchall()
+        self.search.reload((r[:4] for r in rows), titles={r[0]: r[4] for r in rows})
 
     def reload_seen(self):
         self.seen.clear()
-        recent = self.catalog.recents()
+        recent = self.db.execute(
+            "SELECT r.path,r.page,f.title FROM active_recent r JOIN library_files f ON f.path=r.path "
+            "ORDER BY r.used DESC,r.sequence DESC"
+        ).fetchall()
         self.collection_header.set_latest(recent[0] if recent else None)
-        for path, page in recent:
-            item = QTreeWidgetItem(self.seen, [Path(path).name, str(page + 1)])
+        for path, page, title in recent:
+            item = QTreeWidgetItem(self.seen, [title or Path(path).name, str(page + 1)])
             item.setData(0, Qt.UserRole, path)
             item.setToolTip(0, path)
         self.update_seen_actions()
@@ -757,7 +764,7 @@ class Reader(QMainWindow):
         ).fetchone() or (0, 0)
         self.manga.setChecked(bool(mode[0]))
         self.double.setChecked(bool(mode[1]))
-        self.setWindowTitle(f"{book.path.name} · B-Library")
+        self.setWindowTitle(f"{self.catalog.display_name(book.path)} · B-Library")
         self.reload_marks(True)
         self.thumbs.clear()
         self.loaded_thumbs = set()
@@ -797,7 +804,7 @@ class Reader(QMainWindow):
         self.following = self.catalog.next_volume(self.path) if finished else None
         self.next_tome.setVisible(bool(self.following))
         if self.following:
-            self.next_tome.setToolTip(Path(self.following).name)
+            self.next_tome.setToolTip(self.catalog.display_name(self.following))
         span = str(first + 1) if first == last else f"{first+1}–{last+1}"
         self.counter.setText(f"{span} / {self.book.count}")
         self.progress.setRange(0, self.book.count)
