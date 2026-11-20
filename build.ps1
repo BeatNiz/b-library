@@ -15,7 +15,7 @@ try {
     if ($LASTEXITCODE) { throw 'Fallo al instalar las dependencias.' }
     # Limit native dependency discovery to this environment and Windows.
     $env:Path = "$(Resolve-Path '.venv\Scripts');$env:SystemRoot\System32;$env:SystemRoot"
-    & $python -m PyInstaller --workpath build/qt --noconfirm --onefile --windowed --name B-Library --icon assets/reader.ico --add-data 'assets;assets' --exclude-module tkinter --exclude-module PyQt6 --exclude-module PyQt5 --collect-all pypdfium2_raw --add-binary "$Unrar;." reader.py
+    & $python -m PyInstaller --workpath build/qt --noconfirm --onefile --windowed --name B-Library --icon assets/reader.ico --version-file windows-version.txt --add-data 'assets;assets' --exclude-module tkinter --exclude-module PyQt6 --exclude-module PyQt5 --collect-all pypdfium2_raw --add-binary "$Unrar;." reader.py
     if ($LASTEXITCODE) { throw 'Fallo al compilar B-Library.' }
 } finally {
     $env:Path = $originalPath
