@@ -41,9 +41,20 @@ class Catalog:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS library_moves(src TEXT PRIMARY KEY,dst TEXT NOT NULL,digest TEXT NOT NULL)"
             )
+            columns = {row[1] for row in db.execute("PRAGMA table_info(library_files)")}
+            for flag in ("in_list", "favorite"):
+                if flag not in columns:
+                    db.execute(
+                        f"ALTER TABLE library_files ADD COLUMN {flag} INTEGER NOT NULL DEFAULT 0"
+                    )
+            db.execute(
+                "CREATE VIEW IF NOT EXISTS active_recent AS "
+                "SELECT f.path, r.page, r.used, r.rowid AS sequence FROM recent r "
+                "JOIN library_files f ON f.path=r.path WHERE r.used IS NOT NULL"
+            )
             if not db.execute("SELECT 1 FROM library_options WHERE key='imported'").fetchone():
                 db.execute(
-                    "INSERT OR IGNORE INTO library_files SELECT path,'' FROM recent UNION SELECT path,'' FROM bookmarks"
+                    "INSERT OR IGNORE INTO library_files(path,shelf) SELECT path,'' FROM recent UNION SELECT path,'' FROM bookmarks"
                 )
                 db.execute("INSERT INTO library_options VALUES('imported','1')")
         self.recover()
@@ -66,7 +77,8 @@ class Catalog:
                 if path.suffix.lower() not in FORMATS or not path.is_file():
                     raise ValueError(f"Archivo incompatible o ausente: {path}")
                 self.db.execute(
-                    "INSERT OR IGNORE INTO library_files VALUES(?,?)", (str(path), shelf)
+                    "INSERT OR IGNORE INTO library_files(path,shelf) VALUES(?,?)",
+                    (str(path), shelf),
                 )
 
     def assign(self, paths, shelf):
@@ -75,8 +87,42 @@ class Catalog:
                 "UPDATE library_files SET shelf=? WHERE path=?", ((shelf, str(p)) for p in paths)
             )
 
-    def forget(self, paths):
+    def set_membership(self, paths, flag, enabled):
+        if flag not in ("in_list", "favorite"):
+            raise ValueError("Lista desconocida")
         with self.db:
+            self.db.executemany(
+                f"UPDATE library_files SET {flag}=? WHERE path=?",
+                ((enabled, str(path)) for path in paths),
+            )
+
+    def recents(self, limit=-1):
+        return self.db.execute(
+            "SELECT path,page FROM active_recent ORDER BY used DESC,sequence DESC LIMIT ?", (limit,)
+        ).fetchall()
+
+    def hide_recent(self, paths=None):
+        with self.db:
+            if paths is None:
+                self.db.execute("UPDATE recent SET used=NULL WHERE used IS NOT NULL")
+            else:
+                self.db.executemany(
+                    "UPDATE recent SET used=NULL WHERE path=? COLLATE NOCASE",
+                    ((str(p),) for p in paths),
+                )
+
+    def members(self, flag):
+        if flag not in ("in_list", "favorite"):
+            raise ValueError("Lista desconocida")
+        return [p for p, in self.db.execute(f"SELECT path FROM library_files WHERE {flag}=1")]
+
+    def forget(self, paths):
+        paths = list(paths)
+        with self.db:
+            self.db.executemany(
+                "UPDATE recent SET used=NULL WHERE path=? COLLATE NOCASE",
+                ((str(p),) for p in paths),
+            )
             self.db.executemany(
                 "DELETE FROM library_files WHERE path=?", ((str(p),) for p in paths)
             )

@@ -66,6 +66,45 @@ class CentralizationTests(unittest.TestCase):
                 self.db.execute(f"SELECT * FROM {table}").fetchone(), (str(moved[first]), *expected)
             )
 
+    def test_lists_history_and_progress_after_move_and_removal(self):
+        source = self.add_book("original", self.shelf)
+        for flag in ("in_list", "favorite"):
+            self.catalog.set_membership([source], flag, True)
+        with self.db:
+            self.db.execute("INSERT INTO recent VALUES(?, 8, 100)", (str(source),))
+        plan = self.catalog.plan(self.shelf, self.destination)
+        self.catalog.centralize(self.shelf, self.destination, plan, lambda *_: None)
+        target = plan[1][0][1]
+        reopened = Catalog(self.db)
+        self.assertEqual(reopened.recents(), [(str(target), 8)])
+        for flag in ("in_list", "favorite"):
+            self.assertEqual(reopened.members(flag), [str(target)])
+        reopened.set_membership([target], "favorite", False)
+        self.assertEqual(reopened.members("in_list"), [str(target)])
+        reopened.hide_recent()
+        self.assertEqual(reopened.recents(), [])
+        self.assertEqual(self.db.execute("SELECT page FROM recent").fetchone(), (8,))
+        reopened.forget([target])
+        self.assertEqual(reopened.members("in_list"), [])
+        self.assertEqual(reopened.files(), [])
+        self.assertTrue(target.is_file())
+        reopened.add([target])
+        self.assertEqual(reopened.recents(), [])
+
+    def test_existing_library_migration(self):
+        with self.db:
+            self.db.execute("DROP TABLE library_files")
+            self.db.execute(
+                "CREATE TABLE library_files(path TEXT PRIMARY KEY COLLATE NOCASE, shelf TEXT)"
+            )
+            self.db.execute("INSERT INTO library_files VALUES('test.cbz', 'Serie 1')")
+            self.db.execute("INSERT INTO recent VALUES('test.cbz', 7, 100)")
+        migrated = Catalog(self.db)
+        self.assertEqual(migrated.files(), [("test.cbz", "Serie 1")])
+        self.assertEqual(migrated.recents(), [("test.cbz", 7)])
+        self.assertEqual(migrated.members("favorite"), [])
+        self.assertEqual(migrated.members("in_list"), [])
+
     def test_destination_created_after_preview(self):
         source = self.add_book("original", self.shelf)
         plan = self.catalog.plan(self.shelf, self.destination)

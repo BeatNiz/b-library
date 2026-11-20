@@ -427,9 +427,7 @@ class Reader(QMainWindow):
         for b in (self.home_button, self.full_button):
             b.hide()
         clear_layout(self.cards)
-        rows = self.db.execute(
-            "SELECT path,page FROM recent ORDER BY used DESC,rowid DESC LIMIT 3"
-        ).fetchall()
+        rows = self.catalog.recents(3)
         self.has_recent = bool(rows)
         for path, page in rows:
             card = button(
@@ -469,12 +467,18 @@ class Reader(QMainWindow):
 
     def populate_recent(self):
         self.menu.clear()
-        for (p,) in self.db.execute(
-            "SELECT path FROM recent ORDER BY used DESC,rowid DESC LIMIT 10"
-        ):
+        for p, _ in self.catalog.recents(10):
             self.menu.addAction(Path(p).name, lambda checked=False, path=p: self.open_book(path))
         if self.menu.isEmpty():
             self.menu.addAction("Sin lecturas recientes").setEnabled(False)
+
+        self.menu.addSeparator()
+        self.menu.addAction("Gestionar recientes…", self.manage_recent)
+
+    def manage_recent(self):
+        self.collection.section = "recent"
+        self.tabs.setCurrentWidget(self.collection)
+        self.home()
 
     def pick(self):
         path, _ = QFileDialog.getOpenFileName(

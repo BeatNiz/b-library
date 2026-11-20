@@ -12,6 +12,10 @@ La interfaz está hecha con PySide6 (Qt Widgets). Astro Skull se aplica a la bib
 
 **Mi colección** reúne los accesos internos a PDF, CBR y CBZ. Puedes importar archivos o el árbol de una carpeta desde **Importar / Exportar**, crear carpetas y subcarpetas virtuales y usar **Agrupar en…** con varios archivos seleccionados. Un doble clic abre el libro. Las vistas disponibles son lista, detalles e íconos grandes, medianos o pequeños. **Quitar acceso** conserva el original en Windows.
 
+En la barra lateral, **Mi lista** reúne los títulos que quieres leer, **Favoritos** guarda tus elecciones y **Recientes** ordena las lecturas por su última apertura o avance. Selecciona uno o más títulos y abre **Gestionar** o haz clic derecho para añadirlos o quitarlos de cada lista. El mismo título puede estar en ambas listas y conservar su carpeta virtual.
+
+Desde **Recientes** puedes retirar lecturas concretas o elegir **Gestionar → Vaciar recientes…**. El menú de la barra y las tarjetas de **Continuar leyendo** reflejan el cambio. Al reabrir el libro, vuelve a Recientes en la página guardada. **Quitar acceso de la biblioteca…** retira el acceso de su carpeta y de los tres listados. El archivo, sus marcadores y el progreso se conservan.
+
 Selecciona una carpeta virtual (o la raíz para toda la colección) y pulsa **Importar / Exportar → Centralizar en…**. El selector nativo de Windows pide la carpeta de destino. La vista previa muestra las carpetas y cada movimiento antes de confirmar. Para *Serie 1*, el resultado será `Destino/Serie 1`, con sus subcarpetas. Los archivos con nombres repetidos reciben un sufijo numérico. Cada movimiento completado actualiza historial, preferencias y marcadores. Si detienes el proceso, los archivos ya trasladados permanecen en el destino y puedes volver a centralizar el resto.
 
 ## Controles
