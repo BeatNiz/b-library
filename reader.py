@@ -20,6 +20,40 @@ SURFACE = "#39333f"
 ASSETS = Path(__file__).resolve().parent / "assets"
 
 
+class BookmarkNameDialog(simpledialog.Dialog):
+    def __init__(self, parent, page, name, title):
+        self.page = page
+        self.name = name
+        super().__init__(parent, title=title)
+
+    def body(self, frame):
+        self.configure(bg=PANEL)
+        frame.configure(bg=PANEL, padx=10, pady=8)
+        tk.Label(frame, text=f"Página {self.page + 1}", bg=PANEL, fg=AMBER,
+                 font=("Segoe UI", 12, "bold")).pack(anchor="w")
+        tk.Label(frame, text="Nombre de la escena (opcional)", bg=PANEL,
+                 fg=INK).pack(anchor="w", pady=(8, 3))
+        self.entry = tk.Entry(frame, width=36, bg=SURFACE, fg=INK, insertbackground=INK,
+                              selectbackground=AMBER, selectforeground=PAPER, relief="flat")
+        self.entry.pack(fill="x", ipady=5)
+        self.entry.insert(0, self.name)
+        self.entry.selection_range(0, "end")
+        return self.entry
+
+    def buttonbox(self):
+        bar = tk.Frame(self, bg=PANEL, padx=15, pady=8)
+        bar.pack(fill="x")
+        tk.Button(bar, text="Guardar", command=self.ok, bg=AMBER, fg=PAPER,
+                  relief="flat", padx=12).pack(side="right")
+        tk.Button(bar, text="Cancelar", command=self.cancel, bg=SURFACE, fg=INK,
+                  relief="flat", padx=12).pack(side="right", padx=5)
+        self.bind("<Return>", self.ok)
+        self.bind("<Escape>", self.cancel)
+
+    def apply(self):
+        self.result = self.entry.get().strip()
+
+
 class Reader(TkinterDnD.Tk):
     def __init__(self):
         super().__init__()
@@ -49,6 +83,11 @@ class Reader(TkinterDnD.Tk):
                         "path TEXT PRIMARY KEY, manga INTEGER NOT NULL, spread INTEGER NOT NULL)")
         self.db.execute("CREATE TABLE IF NOT EXISTS bookmarks("
                         "path TEXT NOT NULL, page INTEGER NOT NULL, PRIMARY KEY(path, page))")
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            columns = self.db.execute("PRAGMA table_info(bookmarks)")
+            if "name" not in {column[1] for column in columns}:
+                self.db.execute("ALTER TABLE bookmarks ADD COLUMN name TEXT NOT NULL DEFAULT ''")
         self.iconbitmap(str(ASSETS / "reader.ico"))
         with Image.open(ASSETS / "mark.png") as mark:
             self.mark = ImageTk.PhotoImage(mark.resize((34, 34), Image.Resampling.LANCZOS))
@@ -97,16 +136,26 @@ class Reader(TkinterDnD.Tk):
         self.mark_controls.pack(fill="x")
         self.saved_label = self.label(self.bookmark_panel, "")
         self.saved_label.pack(anchor="w", pady=(12, 4))
+        self.rename_button = self.button(self.bookmark_panel, "Editar nombre…",
+                                         self.rename_bookmark, side="bottom")
+        self.rename_button.pack_configure(fill="x", pady=(6, 0))
         listing = tk.Frame(self.bookmark_panel, bg=PANEL)
         listing.pack(fill="both", expand=True)
-        self.mark_list = tk.Listbox(listing, width=18, bg=SURFACE, fg=INK,
+        self.mark_list = tk.Listbox(listing, width=25, bg=SURFACE, fg=INK,
                                     selectbackground=AMBER, selectforeground=PAPER,
                                     relief="flat", bd=0, highlightthickness=0,
                                     activestyle="none", exportselection=False, cursor="hand2")
         mark_scroll = ttk.Scrollbar(listing, orient="vertical", command=self.mark_list.yview)
         self.mark_list.configure(yscrollcommand=mark_scroll.set)
-        self.mark_list.pack(side="left", fill="both", expand=True)
-        mark_scroll.pack(side="right", fill="y")
+        horizontal = ttk.Scrollbar(listing, orient="horizontal", command=self.mark_list.xview)
+        self.mark_list.configure(xscrollcommand=horizontal.set)
+        listing.rowconfigure(0, weight=1)
+        listing.columnconfigure(0, weight=1)
+        self.mark_list.grid(row=0, column=0, sticky="nsew")
+        mark_scroll.grid(row=0, column=1, sticky="ns")
+        horizontal.grid(row=1, column=0, sticky="ew")
+        self.mark_list.bind("<F2>", self.rename_bookmark)
+        self.mark_list.bind("<<ListboxSelect>>", lambda _: self.update_rename_button())
         self.mark_list.bind("<ButtonRelease-1>", self.click_bookmark)
         self.mark_list.bind("<Return>", self.visit_selected_bookmark)
         self.rail = tk.Frame(body, bg=PANEL)
@@ -254,12 +303,15 @@ class Reader(TkinterDnD.Tk):
         self.go(self.index)
 
     def load_bookmarks(self):
-        rows = self.db.execute("SELECT page FROM bookmarks WHERE path=? AND page < ? ORDER BY page",
+        rows = self.db.execute("SELECT page, name FROM bookmarks WHERE path=? AND page < ? ORDER BY page",
                                (str(self.book.path), self.book.count))
-        self.bookmarks = [row[0] for row in rows]
+        self.bookmark_names = dict(rows)
+        self.bookmarks = list(self.bookmark_names)
         self.mark_list.delete(0, "end")
         for page in self.bookmarks:
-            self.mark_list.insert("end", f"  Página {page + 1}")
+            name = self.bookmark_names[page]
+            label = f"{name} · Pág. {page + 1}" if name else f"Página {page + 1}"
+            self.mark_list.insert("end", f"  {label}")
         self.saved_label.configure(text=f"Guardados ({len(self.bookmarks)})")
 
     def toggle_bookmarks(self):
@@ -296,12 +348,35 @@ class Reader(TkinterDnD.Tk):
             self.mark_list.selection_set(row)
             self.mark_list.activate(row)
             self.mark_list.see(row)
+        self.update_rename_button()
+
+    def update_rename_button(self):
+        self.rename_button.configure(state="normal" if self.mark_list.curselection() else "disabled")
+
+    def rename_bookmark(self, _event=None):
+        selection = self.mark_list.curselection()
+        if not selection:
+            return
+        page = self.bookmarks[selection[0]]
+        dialog = BookmarkNameDialog(self, page, self.bookmark_names[page], "Editar marcador")
+        if dialog.result is not None:
+            with self.db:
+                self.db.execute("UPDATE bookmarks SET name=? WHERE path=? AND page=?",
+                                (dialog.result, str(self.book.path), page))
+            self.load_bookmarks()
+            self.go(page, bookmark=True)
+        return "break"
 
     def set_bookmark(self, page, add):
         params = (str(self.book.path), page)
+        if add:
+            dialog = BookmarkNameDialog(self, page, "", "Guardar marcador")
+            if dialog.result is None:
+                return
         with self.db:
             if add:
-                self.db.execute("INSERT OR IGNORE INTO bookmarks(path,page) VALUES(?,?)", params)
+                self.db.execute("INSERT OR IGNORE INTO bookmarks(path,page,name) VALUES(?,?,?)",
+                                (*params, dialog.result))
             else:
                 self.db.execute("DELETE FROM bookmarks WHERE path=? AND page=?", params)
         self.load_bookmarks()
