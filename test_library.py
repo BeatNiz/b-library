@@ -6,7 +6,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from PySide6.QtCore import QEvent, QSettings
+from PySide6.QtCore import QEvent, QSettings, Qt
+from PySide6.QtTest import QTest
+from collection import FAVORITE
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -101,6 +103,49 @@ class LibraryTests(unittest.TestCase):
         self.assertNotEqual(idle, hover)
         self.assertNotEqual(hover, active)
         self.assertNotEqual(active, appearance())
+
+    def test_favorite_star_in_each_view(self):
+        w = self.window
+        books = [self.root / "A.cbz", self.root / "B.cbz"]
+        for path in books:
+            path.touch()
+        w.catalog.add(books)
+        w.collection.reload()
+        w.show()
+        c = w.collection
+        for mode in range(5):
+            with self.subTest(mode=mode):
+                c.view.setCurrentIndex(mode)
+                self.app.processEvents()
+                view = c.stack.currentWidget()
+                view.setCurrentIndex(c.model.index(1, 0))
+                index = c.model.index(0, 0)
+                delegate = view.itemDelegateForIndex(index)
+                star = delegate.star_rect(view.visualRect(index)).center()
+                self.assertEqual(view.indexAt(star), index)
+                for expected in (True, False, True):
+                    QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=star)
+                    self.assertEqual(index.data(FAVORITE), expected)
+                    self.assertEqual(c.selected(), [str(books[1])])
+                    self.assertEqual(w.catalog.favorites(), [str(books[0])] if expected else [])
+                    self.assertIsNone(w.book)
+                    QTest.qWait(35)
+                w.tabs.setCurrentWidget(w.favorites)
+                fav = w.favorites
+                fav.view.setCurrentIndex(mode)
+                self.app.processEvents()
+                fav_view = fav.stack.currentWidget()
+                idx = fav.model.index(0, 0)
+                star = (
+                    fav_view.itemDelegateForIndex(idx).star_rect(fav_view.visualRect(idx)).center()
+                )
+                QTest.mouseClick(fav_view.viewport(), Qt.LeftButton, pos=star)
+                self.assertEqual(fav.model.rowCount(), 1)
+                QTest.qWait(310)
+                self.assertEqual(fav.model.rowCount(), 0)
+                self.assertIs(fav.stack.currentWidget(), fav.empty)
+                w.tabs.setCurrentWidget(c)
+                self.assertFalse(c.model.index(0, 0).data(FAVORITE))
 
     def test_manage_scenes_and_seen(self):
         w = self.window

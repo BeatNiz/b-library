@@ -1,7 +1,23 @@
 from pathlib import Path
 import sqlite3
+from math import cos, sin, pi
 
-from PySide6.QtCore import Qt, QRect, QSize, QSettings, QThread, Signal, QTimer
+from PySide6.QtCore import (
+    QEvent,
+    QModelIndex,
+    QPersistentModelIndex,
+    QPointF,
+    QRectF,
+    QVariantAnimation,
+    QEasingCurve,
+    Qt,
+    QRect,
+    QSize,
+    QSettings,
+    QThread,
+    Signal,
+    QTimer,
+)
 from PySide6.QtGui import (
     QStandardItemModel,
     QStandardItem,
@@ -11,6 +27,7 @@ from PySide6.QtGui import (
     QColor,
     QFont,
     QPainter,
+    QPainterPath,
     QPen,
     QTextLayout,
     QTextOption,
@@ -41,6 +58,8 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QStyledItemDelegate,
     QSizePolicy,
+    QStyleOptionViewItem,
+    QToolTip,
 )
 
 from theme import ButtonGlyph, glyph
@@ -51,6 +70,7 @@ VIEWS = ("Lista", "Detalles", "Íconos grandes", "Íconos medianos", "Íconos pe
 CARD_SIZES = (QSize(178, 262), QSize(138, 189), QSize(110, 148))
 COVER_READY = Qt.UserRole + 3
 LAST_PAGE = Qt.UserRole + 4
+FAVORITE = Qt.UserRole + 5
 
 
 class CoverView(QListView):
@@ -71,15 +91,145 @@ class CoverView(QListView):
 
 
 class CoverDelegate(QStyledItemDelegate):
+    toggle_requested = Signal(QModelIndex)
+    settled = Signal(QModelIndex)
+
+    def __init__(self, view):
+        super().__init__(view)
+        self.view = view
+        self.pressed = None
+        self.animations = {}
+        view.viewport().installEventFilter(self)
+
+    def cards(self):
+        return isinstance(self.view, QListView) and self.view.viewMode() == QListView.IconMode
+
+    def star_rect(self, rect):
+        if self.cards():
+            return QRect(rect.right() - 42, rect.top() + 12, 30, 30)
+        side = min(26, rect.height())
+        return QRect(rect.right() - side - 3, rect.center().y() - side // 2, side, side)
+
+    def eventFilter(self, obj, event):
+        kind = event.type()
+        if kind not in (
+            QEvent.MouseButtonPress,
+            QEvent.MouseButtonDblClick,
+            QEvent.MouseButtonRelease,
+            QEvent.MouseMove,
+            QEvent.ToolTip,
+        ):
+            return False
+        point = event.pos() if kind == QEvent.ToolTip else event.position().toPoint()
+        index = self.view.indexAt(point)
+        hit = (
+            index.isValid()
+            and index.column() == 0
+            and self.star_rect(self.view.visualRect(index)).contains(point)
+        )
+        if kind == QEvent.ToolTip:
+            if hit:
+                text = "Quitar de Favoritos" if index.data(FAVORITE) else "Añadir a Favoritos"
+                QToolTip.showText(
+                    event.globalPos(), text, obj, self.star_rect(self.view.visualRect(index))
+                )
+            return hit
+        if kind == QEvent.MouseMove:
+            obj.setCursor(Qt.PointingHandCursor if hit else Qt.ArrowCursor)
+            return self.pressed is not None
+        if event.button() != Qt.LeftButton:
+            return False
+        if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
+            self.pressed = QPersistentModelIndex(index) if hit else None
+            return hit
+        if self.pressed is not None:
+            pressed, self.pressed = self.pressed, None
+            if hit and pressed == index:
+                self.toggle_requested.emit(index)
+            return True
+        return False
+
+    def animate(self, index, enabled):
+        key = QPersistentModelIndex(index)
+        previous = self.animations.pop(key, None)
+        start = float(not enabled)
+        if previous:
+            start = previous.currentValue()
+            previous.stop()
+            previous.deleteLater()
+        animation = QVariantAnimation(self)
+        self.animations[key] = animation
+        animation.setDuration(240)
+        animation.setStartValue(start)
+        animation.setEndValue(float(enabled))
+        animation.setEasingCurve(QEasingCurve.InOutCubic)
+        animation.valueChanged.connect(
+            lambda _: self.view.update(QModelIndex(key)) if key.isValid() else None
+        )
+
+        def finish():
+            self.animations.pop(key, None)
+            animation.deleteLater()
+            if key.isValid():
+                self.settled.emit(QModelIndex(key))
+
+        animation.finished.connect(finish)
+        animation.start()
+
+    def paint_star(self, painter, rect, index):
+        area = self.star_rect(rect)
+        animation = self.animations.get(QPersistentModelIndex(index))
+        amount = animation.currentValue() if animation else float(bool(index.data(FAVORITE)))
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        center = QRectF(area).center()
+        painter.translate(center)
+        radius = area.width() * 0.47
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(17, 22, 29, 228))
+        painter.drawEllipse(QPointF(), radius, radius)
+        size = radius * (0.67 + 0.08 * sin(pi * amount))
+        star = QPainterPath()
+        for i in range(10):
+            angle = (i / 5 - 0.5) * pi
+            r = size if i % 2 == 0 else size * 0.46
+            point = QPointF(cos(angle) * r, sin(angle) * r)
+            if i == 0:
+                star.moveTo(point)
+            else:
+                star.lineTo(point)
+        star.closeSubpath()
+        gold = QColor("#ffd34e")
+        if amount > 0:
+            painter.save()
+            painter.setClipRect(
+                QRectF(-size, size - 2 * size * amount, 2 * size, 2 * size * amount)
+            )
+            painter.fillPath(star, gold)
+            painter.restore()
+        painter.setPen(
+            QPen(
+                gold if amount else QColor("#e2d9c8"), 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin
+            )
+        )
+        painter.setBrush(Qt.NoBrush)
+        painter.drawPath(star)
+        painter.restore()
+
     def sizeHint(self, option, index):
-        view = self.parent()
-        if view.viewMode() == QListView.IconMode:
-            return view.gridSize()
-        return super().sizeHint(option, index)
+        if self.cards():
+            return self.view.gridSize()
+        size = super().sizeHint(option, index)
+        size.setHeight(max(28, size.height()))
+        return size
 
     def paint(self, painter, option, index):
-        if self.parent().viewMode() != QListView.IconMode:
-            return super().paint(painter, option, index)
+        if not self.cards():
+            text_option = QStyleOptionViewItem(option)
+            text_option.rect.adjust(0, 0, -32, 0)
+            super().paint(painter, text_option, index)
+            self.paint_star(painter, option.rect, index)
+            return
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
@@ -105,11 +255,12 @@ class CoverDelegate(QStyledItemDelegate):
             rect.moveCenter(well.center())
             glyph("book").paint(painter, rect)
         if selected:
-            badge = QRect(well.right() - 20, well.top() + 3, 18, 18)
+            badge = QRect(well.left() + 3, well.top() + 3, 18, 18)
             painter.setBrush(QColor("#efb278"))
             painter.drawEllipse(badge)
             glyph("check", "ink").paint(painter, badge.adjusted(2, 2, -2, -2))
 
+        self.paint_star(painter, option.rect, index)
         text_box = card.adjusted(9, 0, -9, 0)
         text_box.setTop(well.bottom() + 4)
         title = index.data()
@@ -251,7 +402,12 @@ class Collection(QWidget):
         self.details.setRootIsDecorated(False)
         self.icons = CoverView()
         self.icons.setMouseTracking(True)
-        self.icons.setItemDelegate(CoverDelegate(self.icons))
+        self.details.setMouseTracking(True)
+        for view in (self.icons, self.details):
+            delegate = CoverDelegate(view)
+            view.setItemDelegateForColumn(0, delegate)
+            delegate.toggle_requested.connect(lambda index, d=delegate: self.toggle_star(index, d))
+            delegate.settled.connect(self.favorite_settled)
         self.icons.setResizeMode(QListView.Adjust)
         self.icons.setMovement(QListView.Static)
         self.icons.setWordWrap(True)
@@ -323,8 +479,9 @@ class Collection(QWidget):
     def reload_files(self):
         self.model.clear()
         self.model.setHorizontalHeaderLabels(["Archivo", "Formato", "Ubicación en Windows"])
+        members = set(self.catalog.favorites())
         paths = (
-            self.catalog.favorites()
+            members
             if self.favorites
             else [p for p, folder in self.catalog.files() if not self.group or folder == self.group]
         )
@@ -334,6 +491,7 @@ class Collection(QWidget):
         for path in rows:
             name = QStandardItem(icon, path.stem)
             name.setData(str(path))
+            name.setData(str(path) in members, FAVORITE)
             name.setToolTip(str(path))
             name.setData(progress.get(str(path)), LAST_PAGE)
             self.model.appendRow(
@@ -347,7 +505,7 @@ class Collection(QWidget):
         )
         self.heading.setToolTip(self.group or self.heading.text())
         self.empty.setText(
-            "Añade títulos desde Mi colección con Gestionar → Añadir a Favoritos."
+            "Marca la estrella de un título en Mi colección para guardarlo aquí."
             if self.favorites
             else "Importa archivos o una carpeta para añadir títulos aquí."
         )
@@ -449,6 +607,20 @@ class Collection(QWidget):
         menu.addSeparator()
         menu.addAction("Agrupar en…", self.group_files).setEnabled(bool(paths))
         menu.addAction("Quitar acceso de la biblioteca…", self.forget).setEnabled(bool(paths))
+
+    def toggle_star(self, index, delegate):
+        enabled = not index.data(FAVORITE)
+        self.catalog.set_favorite([self.model.itemFromIndex(index).data()], enabled)
+        self.model.setData(index, enabled, FAVORITE)
+        delegate.animate(index, enabled)
+
+    def favorite_settled(self, index):
+        if self.favorites and not index.data(FAVORITE):
+            self.model.removeRow(index.row())
+            count = self.model.rowCount()
+            self.status.setText(f"{count} {'título' if count == 1 else 'títulos'}")
+            if not count:
+                self.stack.setCurrentWidget(self.empty)
 
     def change_favorites(self, paths, enabled):
         self.catalog.set_favorite(paths, enabled)
