@@ -30,6 +30,10 @@ class Reader(TkinterDnD.Tk):
         self.option_add("*Font", ("Segoe UI", 10))
         self.book = None
         self.index = 0
+        self.double = False
+        self.show_thumbs = False
+        self.thumb_job = None
+        self.thumb_images = {}
         self.zoom = 1.0
         self.fit_width = False
         self.pending = None
@@ -59,11 +63,11 @@ class Reader(TkinterDnD.Tk):
         self.progress = tk.Canvas(bottom, bg=SURFACE, height=2, highlightthickness=0)
         self.progress.pack(side="bottom", fill="x", pady=(5, 0))
         self.progress.bind("<Configure>", lambda _: self.update_progress())
-        self.prev = self.button(bottom, "‹ Anterior", lambda: self.go(self.index - 1))
+        self.prev = self.button(bottom, "‹ Anterior", lambda: self.turn(-1))
         self.page_text = tk.StringVar(value="—")
         self.page_button = self.button(bottom, "", self.jump)
         self.page_button.configure(textvariable=self.page_text)
-        self.next = self.button(bottom, "Siguiente ›", lambda: self.go(self.index + 1))
+        self.next = self.button(bottom, "Siguiente ›", lambda: self.turn(1))
         self.mode = self.button(bottom, "Ajustar al ancho", self.toggle_fit, side="right")
         self.button(bottom, "+", lambda: self.magnify(1.25), side="right")
         self.percent = self.label(bottom, "100 %")
@@ -71,8 +75,24 @@ class Reader(TkinterDnD.Tk):
         self.button(bottom, "−", lambda: self.magnify(0.8), side="right")
         body = self.body = tk.Frame(self, bg=PAPER)
         body.pack(expand=True, fill="both")
-        body.rowconfigure(0, weight=1)
-        body.columnconfigure(0, weight=1)
+        body.rowconfigure(1, weight=1)
+        body.columnconfigure(1, weight=1)
+        tools = tk.Frame(body, bg=PANEL, padx=12, pady=4)
+        tools.grid(row=0, column=0, columnspan=3, sticky="ew")
+        self.thumbs_button = self.button(tools, "Miniaturas", self.toggle_thumbs)
+        self.double_button = self.button(tools, "Doble página", self.toggle_double)
+        self.rail = tk.Frame(body, bg=PANEL)
+        self.thumbs = tk.Canvas(self.rail, width=116, bg=PANEL, highlightthickness=0,
+                                yscrollincrement=12, cursor="hand2")
+        self.thumbs.pack(side="left", fill="y", expand=True)
+        scroll = ttk.Scrollbar(self.rail, orient="vertical", command=self.scroll_thumbs)
+        scroll.pack(side="right", fill="y")
+        self.thumbs.configure(yscrollcommand=scroll.set)
+        self.thumbs.bind("<Configure>", lambda _: self.refresh_thumbs())
+        self.thumbs.bind("<MouseWheel>", lambda e: self.scroll_thumbs(
+            "scroll", -3 if e.delta > 0 else 3, "units"))
+        self.thumbs.bind("<Button-1>", lambda e: self.go(int(self.thumbs.canvasy(e.y) // 140)))
+
         style = ttk.Style(self)
         style.theme_use("clam")
         style.configure("TScrollbar", background=SURFACE, troughcolor=PAPER,
@@ -80,8 +100,8 @@ class Reader(TkinterDnD.Tk):
                         arrowcolor=MUTED, arrowsize=12)
         style.map("TScrollbar", background=[("active", "#594d62")])
         self.canvas = tk.Canvas(body, bg=PAPER, highlightthickness=0)
-        self.canvas.grid(row=0, column=0, sticky="nsew")
-        for orient, row, col, sticky in [("vertical", 0, 1, "ns"), ("horizontal", 1, 0, "ew")]:
+        self.canvas.grid(row=1, column=1, sticky="nsew")
+        for orient, row, col, sticky in [("vertical", 1, 2, "ns"), ("horizontal", 2, 1, "ew")]:
             vertical = orient == "vertical"
             bar = ttk.Scrollbar(body, orient=orient, command=self.canvas.yview if vertical else self.canvas.xview)
             bar.grid(row=row, column=col, sticky=sticky)
@@ -104,11 +124,11 @@ class Reader(TkinterDnD.Tk):
         self.show_home()
         self.drop_target_register(DND_FILES)
         self.dnd_bind("<<Drop>>", self.drop)
-        keys = {"<Control-o>": self.pick, "<Right>": lambda: self.go(self.index + 1),
-                "<Left>": lambda: self.go(self.index - 1), "<Next>": lambda: self.go(self.index + 1),
-                "<Prior>": lambda: self.go(self.index - 1), "<Home>": lambda: self.go(0),
+        keys = {"<Control-o>": self.pick, "<Right>": lambda: self.turn(1),
+                "<Left>": lambda: self.turn(-1), "<Next>": lambda: self.turn(1),
+                "<Prior>": lambda: self.turn(-1), "<Home>": lambda: self.go(0),
                 "<End>": lambda: self.go(self.book.count - 1) if self.book else None,
-                "<Control-g>": self.jump, "<F11>": self.fullscreen,
+                "<Key-d>": self.toggle_double, "<Key-t>": self.toggle_thumbs, "<Control-g>": self.jump, "<F11>": self.fullscreen,
                 "<Escape>": lambda: self.set_fullscreen(False)}
         for key, action in keys.items():
             self.bind(key, lambda event, fn=action: fn())
@@ -118,6 +138,7 @@ class Reader(TkinterDnD.Tk):
         self.navigation()
 
     def show_home(self):
+        self.clear_thumbs()
         if self.book:
             self.book.close()
             self.book = None
@@ -185,7 +206,9 @@ class Reader(TkinterDnD.Tk):
             return
         if self.book:
             self.book.close()
+        self.clear_thumbs()
         self.book = book
+        self.thumbs.configure(scrollregion=(0, 0, 116, book.count * 140))
         row = self.db.execute("SELECT page FROM recent WHERE path=?", (str(book.path),)).fetchone()
         self.index = min(max(0, row[0]), book.count - 1) if row else 0
         self.welcome.pack_forget()
@@ -197,18 +220,117 @@ class Reader(TkinterDnD.Tk):
         self.title(f"{book.path.name} · B-Reader")
         self.go(self.index)
 
+    def pages(self):
+        if not self.double or self.index == 0:
+            return (self.index,)
+        start = self.index - (self.index - 1) % 2
+        return tuple(range(start, min(start + 2, self.book.count)))
+
+    def turn(self, direction):
+        if self.book:
+            pages = self.pages()
+            self.go(pages[-1] + 1 if direction > 0 else pages[0] - 1)
+
+    def toggle_double(self):
+        if self.book:
+            self.double = not self.double
+            self.double_button.configure(bg=AMBER if self.double else SURFACE,
+                                         fg=PAPER if self.double else INK)
+            self.go(self.index)
+
+    def toggle_thumbs(self):
+        if not self.book:
+            return
+        self.show_thumbs = not self.show_thumbs
+        self.thumbs_button.configure(bg=AMBER if self.show_thumbs else SURFACE,
+                                     fg=PAPER if self.show_thumbs else INK)
+        if self.show_thumbs:
+            self.rail.grid(row=1, column=0, sticky="ns")
+            self.reveal_thumb()
+        else:
+            self.rail.grid_remove()
+            self.clear_thumbs()
+
+    def clear_thumbs(self):
+        if self.thumb_job:
+            self.after_cancel(self.thumb_job)
+            self.thumb_job = None
+        self.thumbs.delete("all")
+        self.thumb_images.clear()
+
+    def scroll_thumbs(self, *args):
+        self.thumbs.yview(*args)
+        self.refresh_thumbs()
+
+    def reveal_thumb(self):
+        if not self.show_thumbs or not self.book:
+            return
+        y = self.index * 140
+        top = self.thumbs.canvasy(0)
+        if y < top or y + 140 > top + self.thumbs.winfo_height():
+            self.thumbs.yview_moveto(y / (self.book.count * 140))
+        self.refresh_thumbs()
+
+    def refresh_thumbs(self):
+        if self.thumb_job:
+            self.after_cancel(self.thumb_job)
+            self.thumb_job = None
+        if not self.book or not self.show_thumbs:
+            return
+        top = int(self.thumbs.canvasy(0))
+        visible = range(max(0, top // 140), min(self.book.count,
+                        (top + self.thumbs.winfo_height()) // 140 + 1))
+        self.thumbs.delete("all")
+        self.thumb_images = {i: img for i, img in self.thumb_images.items() if i in visible}
+        missing = []
+        for i in visible:
+            y = i * 140
+            color = AMBER if i in self.pages() else MUTED
+            self.thumbs.create_rectangle(7, y+4, 109, y+136, fill=SURFACE,
+                                         outline=color if i in self.pages() else PANEL)
+            self.thumbs.create_text(58, y+124, text=str(i+1), fill=color)
+            if i in self.thumb_images:
+                self.paint_thumb(i)
+            else:
+                missing.append(i)
+        if missing:
+            self.thumb_job = self.after(35, self.load_thumb, iter(missing))
+
+    def load_thumb(self, pending):
+        self.thumb_job = None
+        i = next(pending, None)
+        if i is None:
+            return
+        try:
+            image = self.book.thumbnail(i)
+            self.thumb_images[i] = ImageTk.PhotoImage(image)
+        except Exception:
+            self.thumb_images[i] = None
+        self.paint_thumb(i)
+        self.thumb_job = self.after(8, self.load_thumb, pending)
+
+    def paint_thumb(self, index):
+        y = index * 140 + 60
+        image = self.thumb_images[index]
+        if image:
+            self.thumbs.create_image(58, y, image=image)
+        else:
+            self.thumbs.create_text(58, y, text="Sin vista", fill=MUTED)
+
     def update_progress(self):
         self.progress.delete("all")
         if self.book:
-            end = self.progress.winfo_width() * (self.index + 1) / self.book.count
+            end = self.progress.winfo_width() * (self.pages()[-1] + 1) / self.book.count
             self.progress.create_rectangle(0, 0, end, 2, fill=AMBER, outline="")
 
     def navigation(self):
         self.update_progress()
         count = self.book.count if self.book else 0
-        self.page_text.set(f"{self.index + 1} / {count}" if count else "—")
-        self.prev.configure(state="normal" if self.index > 0 else "disabled")
-        self.next.configure(state="normal" if self.index + 1 < count else "disabled")
+        pages = self.pages() if count else (0,)
+        span = str(pages[0]+1) if len(pages) == 1 else f"{pages[0]+1}–{pages[-1]+1}"
+        self.page_text.set(f"{span} / {count}" if count else "—")
+        self.prev.configure(state="normal" if pages[0] > 0 else "disabled")
+        self.next.configure(state="normal" if pages[-1] + 1 < count else "disabled")
         self.page_button.configure(state="normal" if count else "disabled")
 
     def go(self, index):
@@ -218,6 +340,7 @@ class Reader(TkinterDnD.Tk):
         self.canvas.xview_moveto(0)
         self.canvas.yview_moveto(0)
         self.navigation()
+        self.reveal_thumb()
         with self.db:
             self.db.execute("INSERT OR REPLACE INTO recent VALUES(?,?,strftime('%s','now'))",
                             (str(self.book.path), index))
@@ -275,17 +398,25 @@ class Reader(TkinterDnD.Tk):
         w, h = self.canvas.winfo_width(), self.canvas.winfo_height()
         self.canvas.delete("all")
         try:
-            image = self.book.render(self.index, max(1, w-16), max(1, h-16), self.fit_width, self.zoom)
-            self.photo = ImageTk.PhotoImage(image)
-            area = max(w, image.width+16), max(h, image.height+16)
+            pages = self.pages()
+            gap = 6 if len(pages) == 2 else 0
+            width = max(1, (w - 16 - gap) // len(pages))
+            self.photo = [ImageTk.PhotoImage(self.book.render(i, width, max(1, h - 16),
+                          self.fit_width, self.zoom)) for i in pages]
+            content = sum(img.width() for img in self.photo) + gap
+            area = max(w, content + 16), max(h, max(img.height() for img in self.photo) + 16)
             self.canvas.configure(scrollregion=(0, 0, *area))
-            self.canvas.create_image(area[0]//2, area[1]//2, image=self.photo)
+            x = (area[0] - content) // 2
+            for img in self.photo:
+                self.canvas.create_image(x, area[1] // 2, anchor="w", image=img)
+                x += img.width() + gap
         except Exception as exc:
             self.canvas.configure(scrollregion=(0, 0, w, h))
             self.canvas.create_text(w//2, h//2, fill=INK, width=max(100, w-60),
                                     text=f"No se pudo mostrar esta página.\n{exc}", justify="center")
 
     def quit_reader(self):
+        self.clear_thumbs()
         if self.pending:
             self.after_cancel(self.pending)
         if self.book:

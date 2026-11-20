@@ -76,6 +76,10 @@ class Book:
         self.cache_bytes += size
         return image
 
+    def thumbnail(self, index):
+        # The sidebar retains its visible photos separately from full-size pages.
+        return self._render(index, 94, 102, False, 1)
+
     def _render(self, index, width, height, fit_width, zoom):
         def scale(w, h):
             fit = width / w if fit_width else min(width / w, height / h)
