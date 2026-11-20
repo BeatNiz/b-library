@@ -2,6 +2,8 @@
 
 Lector de PDF y cómics CBR/CBZ para Windows. Abre el ejecutable y arrastra un libro a la ventana, o pulsa **Abrir…**. La biblioteca abre en **Mi colección**. Desde el lector puedes volver con **Biblioteca**.
 
+Pulsa **BEATNIZ** en la cabecera para abrir el perfil del autor en GitHub. Al iniciar, B-Library verifica el crédito y su enlace mediante SHA-256. El ejecutable de Windows comprueba también su autoría en las propiedades del archivo. Si la comprobación falla, se muestra un aviso antes de abrir la biblioteca.
+
 El tema **Astro Skull** combina una portada ilustrada de ciencia ficción, un emblema orbital y controles de alto contraste en tonos de tinta y ámbar. **Escenas y vistos** reúne los marcadores de todos tus libros y el historial de lectura. Haz clic en una escena para abrir su página. **Ctrl+F** enfoca el buscador de la pestaña actual o los marcadores del libro abierto.
 
 Al crear o editar un marcador, puedes añadir varias etiquetas separadas por comas (por ejemplo, *Batalla, Favoritos*). En la biblioteca, el selector **Todas las etiquetas** permite elegir una etiqueta de cualquier cómic. En el panel de marcadores solo aparecen las del archivo abierto. El filtro funciona por sí solo, incluso con escenas sin nombre, y se puede combinar con la búsqueda por nombre. Vuelve a **Todas las etiquetas** para quitar el filtro.

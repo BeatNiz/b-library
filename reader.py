@@ -52,6 +52,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from authorship import CreditError, verify_credit_label, verify_executable_credit
 from books import Book
 from catalog import Catalog
 from collection import Collection
@@ -385,25 +386,6 @@ class Reader(QMainWindow):
         self.resize(1040, 740)
         self.setMinimumSize(760, 440)
         self.setAcceptDrops(True)
-        self.db = sqlite3.connect(library_database())
-        with self.db:
-            self.db.execute("BEGIN IMMEDIATE")
-            self.db.execute(
-                "CREATE TABLE IF NOT EXISTS recent(path TEXT PRIMARY KEY, page INTEGER, used INTEGER)"
-            )
-            self.db.execute(
-                "CREATE TABLE IF NOT EXISTS reading_modes(path TEXT PRIMARY KEY, manga INTEGER NOT NULL, spread INTEGER NOT NULL)"
-            )
-            self.db.execute(
-                "CREATE TABLE IF NOT EXISTS bookmarks(path TEXT NOT NULL, page INTEGER NOT NULL, PRIMARY KEY(path,page))"
-            )
-            cols = {r[1] for r in self.db.execute("PRAGMA table_info(bookmarks)")}
-            for col in ("name", "tags"):
-                if col not in cols:
-                    self.db.execute(
-                        f"ALTER TABLE bookmarks ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"
-                    )
-        self.catalog = Catalog(self.db)
         self.book = None
         self.tour = None
         self.index = 0
@@ -427,8 +409,9 @@ class Reader(QMainWindow):
         brand.setContentsMargins(0, 0, 0, 0)
         brand.setSpacing(0)
         brand.addWidget(label("B-Library", "brand"))
-        credit = QLabel('Por <a href="https://github.com/BeatNiz" style="color:#edb687">BeatNiz</a>')
-        credit.setObjectName("caption")
+        credit = QLabel('Por <a href="https://github.com/BeatNiz" style="color:#edb687">BEATNIZ</a>')
+        credit.setObjectName("authorCredit")
+        credit.setTextFormat(Qt.RichText)
         credit.setOpenExternalLinks(True)
         credit.setTextInteractionFlags(Qt.TextBrowserInteraction)
         credit.setAccessibleName("Por BeatNiz. Ver perfil en GitHub")
@@ -449,6 +432,26 @@ class Reader(QMainWindow):
         self.settings_button = button("Ajustes", self.open_settings, symbol="manage")
         bar.addWidget(self.settings_button)
         main.addWidget(self.bar)
+        verify_credit_label(self.bar)
+        self.db = sqlite3.connect(library_database())
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS recent(path TEXT PRIMARY KEY, page INTEGER, used INTEGER)"
+            )
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS reading_modes(path TEXT PRIMARY KEY, manga INTEGER NOT NULL, spread INTEGER NOT NULL)"
+            )
+            self.db.execute(
+                "CREATE TABLE IF NOT EXISTS bookmarks(path TEXT NOT NULL, page INTEGER NOT NULL, PRIMARY KEY(path,page))"
+            )
+            cols = {r[1] for r in self.db.execute("PRAGMA table_info(bookmarks)")}
+            for col in ("name", "tags"):
+                if col not in cols:
+                    self.db.execute(
+                        f"ALTER TABLE bookmarks ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"
+                    )
+        self.catalog = Catalog(self.db)
         self.stack = QStackedWidget()
         main.addWidget(self.stack)
         self.library = QWidget()
@@ -1266,7 +1269,15 @@ if __name__ == "__main__":
     app = QApplication(sys.argv)
     app.setApplicationName("B-Library")
     apply_theme(app)
-    window = Reader()
+    try:
+        if sys.platform == "win32" and getattr(sys, "frozen", False):
+            verify_executable_credit(sys.executable)
+        window = Reader()
+    except CreditError:
+        QMessageBox.critical(None, "Crédito de autoría no válido",
+                             "No se pudo verificar el crédito de BeatNiz. "
+                             "Vuelve a abrir B-Library desde una copia original.")
+        sys.exit(1)
     window.show()
     if len(sys.argv) > 1:
         window.open_book(sys.argv[1])

@@ -118,7 +118,7 @@ QPushButton#studioStart:hover {background:#b6f3d9;}
 QWidget#letteringStudio QPushButton:checked {background:#28483f;color:#b1f1d8;border-color:#6bc4a4;}
 QLabel#brand {font-family:'Segoe UI';font-size:17pt;font-weight:700;color:#fff0d6;}
 QLabel#section {font-size:14pt;font-weight:600;color:#f3e6ce;}
-QLabel#caption {font-size:9pt;color:#b5babf;}
+QLabel#caption,QLabel#authorCredit {font-size:9pt;color:#b5babf;}
 QLabel#title {font:bold 31pt Georgia;color:#fff0d7;}
 QTabWidget::pane {border:0;background:#10151c;}
 QTabBar {background:transparent;}
