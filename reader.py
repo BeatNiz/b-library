@@ -57,6 +57,7 @@ from catalog import Catalog
 from collection import Collection
 from folder_settings import SettingsDialog
 from ht_editor import LetteringEditor
+from guided_tour import GuidedTour, SEEN_KEY
 from image_converter import ImageConverter
 from pdf_editor import PdfEditor
 from theme import ASSETS, ButtonGlyph, apply_theme, glyph
@@ -404,6 +405,7 @@ class Reader(QMainWindow):
                     )
         self.catalog = Catalog(self.db)
         self.book = None
+        self.tour = None
         self.index = 0
         self.zoom = 1.0
         self.covers = {}
@@ -646,7 +648,28 @@ class Reader(QMainWindow):
     def open_settings(self):
         dialog = SettingsDialog(self.collection.settings, self)
         dialog.exec()
+        replay = dialog.tutorial_requested
         dialog.deleteLater()
+        if replay:
+            self.start_tutorial()
+
+    def offer_tutorial(self):
+        with self.db:
+            first_launch = self.db.execute(
+                "INSERT OR IGNORE INTO library_options(key,value) VALUES(?, '1')", (SEEN_KEY,)
+            ).rowcount
+        if first_launch:
+            self.start_tutorial()
+
+    def start_tutorial(self):
+        if self.tour is not None:
+            return
+        self.tour = GuidedTour(self)
+        self.tour.finished.connect(self.tutorial_finished)
+        self.tour.start()
+
+    def tutorial_finished(self):
+        self.tour = None
 
     def select_studio(self):
         self.tabs.setCurrentWidget(self.ht)
@@ -689,6 +712,8 @@ class Reader(QMainWindow):
         tab = self.tabs.widget(index)
         if not self.book:
             self.update_library_bar()
+        if self.tour is not None:
+            return
         if tab is self.collection:
             self.collection.group = ""
             self.collection.reload()
@@ -1187,6 +1212,9 @@ class Reader(QMainWindow):
             super().keyPressEvent(event)
 
     def dragEnterEvent(self, event):
+        if self.tour is not None:
+            event.ignore()
+            return
         if event.mimeData().hasUrls() and any(u.isLocalFile() for u in event.mimeData().urls()):
             event.acceptProposedAction()
 
@@ -1208,6 +1236,8 @@ class Reader(QMainWindow):
         if not self.ht.may_leave() or not self.pe.may_leave():
             event.ignore()
             return
+        if self.tour is not None:
+            self.tour.finish()
         self.ht.release()
         self.pe.release()
         self.converter.release()
@@ -1229,4 +1259,5 @@ if __name__ == "__main__":
     window.show()
     if len(sys.argv) > 1:
         window.open_book(sys.argv[1])
+    QTimer.singleShot(0, window.offer_tutorial)
     sys.exit(app.exec())

@@ -10,6 +10,10 @@ La interfaz está hecha con PySide6 (Qt Widgets). Astro Skull se aplica a la bib
 
 Las vistas de portadas muestran el formato y la última página leída. La selección lleva un contorno ámbar y una marca de verificación. **Continuar leyendo** en la cabecera abre el último libro en su página guardada. En una ventana baja, la cabecera se compacta para dejar espacio a las portadas.
 
+## Tutorial guiado
+
+La primera vez que abras esta versión, el tutorial señalará los controles de la biblioteca. Usa **Siguiente** y **Anterior**, las flechas del teclado o pulsa el control resaltado para avanzar. **Omitir** y **Esc** cierran el recorrido. Desde **Ajustes → Ver tutorial guiado** puedes repetirlo. Si tienes un libro abierto, se mostrará el recorrido del lector y conservarás tu página.
+
 ## Organizar y centralizar
 
 **Mi colección** reúne los accesos internos a PDF, CBR y CBZ. Puedes importar archivos o el árbol de una carpeta desde **Importar / Exportar**, crear carpetas y subcarpetas virtuales y usar **Agrupar en…** con varios archivos seleccionados. Un doble clic abre el libro. Las vistas disponibles son lista, detalles e íconos grandes, medianos o pequeños. Haz clic derecho sobre una carátula, una fila o un título de **Vistos** para gestionar ese archivo o la selección completa. **Dejar de gestionar…** retira el acceso y conserva el original. **Borrar del dispositivo…** muestra los archivos seleccionados y solicita confirmación antes de enviarlos a la Papelera de reciclaje de Windows. Si falla el envío de un archivo, su acceso permanece en la colección.

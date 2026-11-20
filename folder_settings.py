@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFormLayout,
     QLabel,
+    QPushButton,
     QVBoxLayout,
 )
 
@@ -20,6 +21,7 @@ class SettingsDialog(QDialog):
     def __init__(self, settings, parent=None):
         super().__init__(parent)
         self.settings = settings
+        self.tutorial_requested = False
         self.setWindowTitle("Ajustes")
         layout = QVBoxLayout(self)
         title = QLabel("Marcas de carpetas")
@@ -42,12 +44,29 @@ class SettingsDialog(QDialog):
         )
         note.setWordWrap(True)
         layout.addWidget(note)
+        help_title = QLabel("Tutorial guiado")
+        help_title.setObjectName("section")
+        layout.addWidget(help_title)
+        self.replay = QPushButton("Ver tutorial guiado")
+        self.replay.clicked.connect(self.request_tutorial)
+        layout.addWidget(self.replay)
+        for combo in self.choices.values():
+            combo.currentIndexChanged.connect(self.update_tutorial_button)
         buttons = QDialogButtonBox()
         buttons.addButton("Guardar", QDialogButtonBox.AcceptRole).setObjectName("primary")
         buttons.addButton("Cancelar", QDialogButtonBox.RejectRole)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def update_tutorial_button(self):
+        changed = any(bool(combo.currentIndex()) != includes_contents(self.settings, key)
+                      for key, combo in self.choices.items())
+        self.replay.setText("Guardar y ver tutorial" if changed else "Ver tutorial guiado")
+
+    def request_tutorial(self):
+        self.tutorial_requested = True
+        self.accept()
 
     def accept(self):
         for key, combo in self.choices.items():

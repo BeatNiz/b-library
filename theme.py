@@ -94,6 +94,8 @@ class ButtonGlyph(QObject):
 STYLE = """
 QWidget { color:#eee9df; font-family:'Segoe UI'; font-size:10pt; }
 QMainWindow,QDialog,QMessageBox,QFileDialog,QWidget#body {background:#10151c;}
+QFrame#tourCard {background:#202631;border:1px solid #967557;border-top:3px solid #edac73;border-radius:10px;}
+QLabel#tourCounter {color:#ffca99;font-weight:600;}
 QFrame#bar {background:#191f28;border:1px solid #303841;border-radius:10px;}
 QFrame#panel,QWidget#folders {background:#1a2029;border:1px solid #323b46;border-radius:9px;}
 QLabel {background:transparent;}
