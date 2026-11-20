@@ -6,6 +6,7 @@ Lector de PDF y cómics CBR/CBZ para Windows. Abre el ejecutable y arrastra un l
 
 | Acción | Control |
 | --- | --- |
+| Buscar escenas por nombre en el cómic abierto | Ctrl+F |
 | Mostrar u ocultar marcadores | Marcadores o B |
 | Mostrar u ocultar miniaturas | Miniaturas o T |
 | Activar o desactivar lectura de derecha a izquierda | Manga o M |
@@ -22,7 +23,7 @@ En doble página, la portada se muestra sola y luego se agrupan las páginas 2�
 
 Con **Manga** activo, ← avanza y → retrocede. En doble página, la página 2 queda a la derecha de la 3. Av Pág siempre avanza y Re Pág siempre retrocede. El lector recuerda por archivo el sentido de lectura, la vista individual o doble y la última página. Los archivos sin preferencias guardadas se abren en página individual, de izquierda a derecha.
 
-En **Marcadores**, pulsa **Marcar pág.** para guardarla o **Quitar pág.** para retirarla. Al guardar, puedes escribir un nombre de escena o dejarlo vacío. La lista muestra el nombre junto a la página. Un clic sobre el marcador te lleva a ella. Para renombrarlo, selecciónalo y pulsa **Editar nombre…** o **F2** con la lista enfocada. Si borras el nombre y guardas, el marcador vuelve a mostrarse por número de página. En doble página puedes marcar cada lado por separado; las etiquetas izquierda y derecha siguen el orden visual del modo manga. Los marcadores se conservan al cerrar y se recuperan al abrir el mismo archivo desde su ubicación.
+En **Marcadores**, pulsa **Marcar pág.** para guardarla o **Quitar pág.** para retirarla. Al guardar, puedes escribir un nombre de escena o dejarlo vacío. La lista muestra el nombre junto a la página. Un clic sobre el marcador te lleva a ella. Para renombrarlo, selecciónalo y pulsa **Editar nombre…** o **F2** con la lista enfocada. Si borras el nombre y guardas, el marcador vuelve a mostrarse por número de página. Escribe parte del nombre en **Buscar por nombre** para filtrar mientras escribes. La búsqueda admite mayúsculas y nombres sin tildes. Haz clic en un resultado para volver a la escena o pulsa **×** para ver todos los marcadores. En doble página puedes marcar cada lado por separado; las etiquetas izquierda y derecha siguen el orden visual del modo manga. Los marcadores se conservan al cerrar y se recuperan al abrir el mismo archivo desde su ubicación.
 
 El indicador ámbar muestra el avance por el libro. F11 oculta la cabecera para dejar más espacio a la página. Una caché de hasta ocho vistas y 64 MiB por libro agiliza el regreso a páginas ya renderizadas.
 

@@ -2,6 +2,7 @@ import os
 import sqlite3
 import sys
 import tkinter as tk
+import unicodedata
 from contextlib import suppress
 from pathlib import Path
 from tkinter import filedialog, messagebox, simpledialog, ttk
@@ -18,6 +19,11 @@ AMBER = "#ffc868"
 MUTED = "#c6bac9"
 SURFACE = "#39333f"
 ASSETS = Path(__file__).resolve().parent / "assets"
+
+
+def search_text(text):
+    folded = unicodedata.normalize("NFD", text.casefold())
+    return "".join(c for c in folded if not unicodedata.combining(c))
 
 
 class BookmarkNameDialog(simpledialog.Dialog):
@@ -67,7 +73,8 @@ class Reader(TkinterDnD.Tk):
         self.manga = False
         self.double = False
         self.reset_view = False
-        self.bookmarks = []
+        self.bookmark_names = {}
+        self.visible_bookmarks = []
         self.focus_bookmark = False
         self.show_thumbs = False
         self.thumb_job = None
@@ -134,6 +141,20 @@ class Reader(TkinterDnD.Tk):
         self.label(self.bookmark_panel, "Marcadores", 12).pack(anchor="w", pady=(0, 6))
         self.mark_controls = tk.Frame(self.bookmark_panel, bg=PANEL)
         self.mark_controls.pack(fill="x")
+        self.label(self.bookmark_panel, "Buscar por nombre").pack(anchor="w", pady=(10, 2))
+        search_row = tk.Frame(self.bookmark_panel, bg=SURFACE)
+        search_row.pack(fill="x")
+        self.bookmark_query = tk.StringVar()
+        self.search_entry = tk.Entry(search_row, textvariable=self.bookmark_query, width=16,
+                                     relief="flat", bg=SURFACE, fg=INK, insertbackground=INK,
+                                     selectbackground=AMBER, selectforeground=PAPER)
+        self.search_entry.pack(side="left", fill="x", expand=True, padx=5, ipady=4)
+        # Keep reader shortcuts out of text editing while preserving native Entry bindings.
+        self.search_entry.bindtags(tuple(tag for tag in self.search_entry.bindtags()
+                                         if tag != str(self)))
+        tk.Button(search_row, text="×", command=lambda: self.bookmark_query.set(""),
+                  relief="flat", bg=SURFACE, fg=MUTED, activebackground=PANEL,
+                  activeforeground=INK, cursor="hand2").pack(side="right")
         self.saved_label = self.label(self.bookmark_panel, "")
         self.saved_label.pack(anchor="w", pady=(12, 4))
         self.rename_button = self.button(self.bookmark_panel, "Editar nombre…",
@@ -154,6 +175,7 @@ class Reader(TkinterDnD.Tk):
         self.mark_list.grid(row=0, column=0, sticky="nsew")
         mark_scroll.grid(row=0, column=1, sticky="ns")
         horizontal.grid(row=1, column=0, sticky="ew")
+        self.bookmark_query.trace_add("write", self.filter_bookmarks)
         self.mark_list.bind("<F2>", self.rename_bookmark)
         self.mark_list.bind("<<ListboxSelect>>", lambda _: self.update_rename_button())
         self.mark_list.bind("<ButtonRelease-1>", self.click_bookmark)
@@ -201,7 +223,7 @@ class Reader(TkinterDnD.Tk):
         self.show_home()
         self.drop_target_register(DND_FILES)
         self.dnd_bind("<<Drop>>", self.drop)
-        keys = {"<Control-o>": self.pick, "<Right>": lambda: self.turn_horizontal(1),
+        keys = {"<Control-f>": self.focus_bookmark_search, "<Control-o>": self.pick, "<Right>": lambda: self.turn_horizontal(1),
                 "<Left>": lambda: self.turn_horizontal(-1), "<Next>": lambda: self.turn(1),
                 "<Prior>": lambda: self.turn(-1), "<Home>": lambda: self.go(0),
                 "<End>": lambda: self.go(self.book.count - 1) if self.book else None,
@@ -285,7 +307,7 @@ class Reader(TkinterDnD.Tk):
             self.book.close()
         self.clear_thumbs()
         self.book = book
-        self.load_bookmarks()
+        self.load_bookmarks(reset_query=True)
         modes = self.db.execute("SELECT manga, spread FROM reading_modes WHERE path=?",
                                 (str(book.path),)).fetchone()
         self.manga, self.double = map(bool, modes or (0, 0))
@@ -302,17 +324,38 @@ class Reader(TkinterDnD.Tk):
         self.title(f"{book.path.name} · B-Reader")
         self.go(self.index)
 
-    def load_bookmarks(self):
+    def load_bookmarks(self, reset_query=False):
         rows = self.db.execute("SELECT page, name FROM bookmarks WHERE path=? AND page < ? ORDER BY page",
                                (str(self.book.path), self.book.count))
         self.bookmark_names = dict(rows)
-        self.bookmarks = list(self.bookmark_names)
+        if reset_query and self.bookmark_query.get():
+            self.bookmark_query.set("")
+        else:
+            self.filter_bookmarks()
+
+    def filter_bookmarks(self, *_):
+        query = search_text(self.bookmark_query.get().strip())
+        self.visible_bookmarks = [page for page, name in self.bookmark_names.items()
+                                  if not query or query in search_text(name)]
         self.mark_list.delete(0, "end")
-        for page in self.bookmarks:
+        for page in self.visible_bookmarks:
             name = self.bookmark_names[page]
             label = f"{name} · Pág. {page + 1}" if name else f"Página {page + 1}"
             self.mark_list.insert("end", f"  {label}")
-        self.saved_label.configure(text=f"Guardados ({len(self.bookmarks)})")
+        total = len(self.bookmark_names)
+        count = len(self.visible_bookmarks)
+        status = f"Guardados ({total})"
+        if query:
+            status = f"Resultados ({count} de {total})" if count else "Sin coincidencias"
+        self.saved_label.configure(text=status)
+        self.select_current_bookmark()
+
+    def focus_bookmark_search(self):
+        if self.book:
+            if not self.bookmark_panel.winfo_manager():
+                self.toggle_bookmarks()
+            self.search_entry.focus_set()
+            self.search_entry.selection_range(0, "end")
 
     def toggle_bookmarks(self):
         if not self.book:
@@ -334,7 +377,7 @@ class Reader(TkinterDnD.Tk):
         pages = self.pages()
         visual = pages[::-1] if self.manga else pages
         for side, page in enumerate(visual):
-            marked = page in self.bookmarks
+            marked = page in self.bookmark_names
             label = f"{'Quitar' if marked else 'Marcar'} pág. {page + 1}"
             if len(pages) > 1:
                 label += " · izq." if side == 0 else " · der."
@@ -342,9 +385,12 @@ class Reader(TkinterDnD.Tk):
                                  lambda p=page, add=not marked: self.set_bookmark(p, add),
                                  marked, side="top")
             button.pack_configure(fill="x", pady=1)
+        self.select_current_bookmark()
+
+    def select_current_bookmark(self):
         self.mark_list.selection_clear(0, "end")
-        if self.index in self.bookmarks:
-            row = self.bookmarks.index(self.index)
+        if self.index in self.visible_bookmarks:
+            row = self.visible_bookmarks.index(self.index)
             self.mark_list.selection_set(row)
             self.mark_list.activate(row)
             self.mark_list.see(row)
@@ -357,7 +403,7 @@ class Reader(TkinterDnD.Tk):
         selection = self.mark_list.curselection()
         if not selection:
             return
-        page = self.bookmarks[selection[0]]
+        page = self.visible_bookmarks[selection[0]]
         dialog = BookmarkNameDialog(self, page, self.bookmark_names[page], "Editar marcador")
         if dialog.result is not None:
             with self.db:
@@ -384,14 +430,14 @@ class Reader(TkinterDnD.Tk):
 
     def click_bookmark(self, event):
         row = self.mark_list.nearest(event.y)
-        box = self.mark_list.bbox(row) if self.bookmarks else None
+        box = self.mark_list.bbox(row) if self.visible_bookmarks else None
         if box and box[1] <= event.y < box[1] + box[3]:
-            self.go(self.bookmarks[row], bookmark=True)
+            self.go(self.visible_bookmarks[row], bookmark=True)
 
     def visit_selected_bookmark(self, _event):
         selection = self.mark_list.curselection()
         if selection:
-            self.go(self.bookmarks[selection[0]], bookmark=True)
+            self.go(self.visible_bookmarks[selection[0]], bookmark=True)
         return "break"
 
     def pages(self):
