@@ -590,15 +590,6 @@ class Collection(QWidget):
         if len(paths) == 1:
             menu.addAction(glyph("open"), "Abrir", lambda: self.opened.emit(paths[0]))
             menu.addSeparator()
-        selected = set(paths)
-        members = set(self.catalog.favorites())
-        for enabled, verb in ((True, "Añadir a"), (False, "Quitar de")):
-            action = menu.addAction(f"{verb} Favoritos")
-            action.setEnabled(bool(selected - members if enabled else selected & members))
-            action.triggered.connect(
-                lambda checked=False, value=enabled: self.change_favorites(paths, value)
-            )
-        menu.addSeparator()
         menu.addAction(glyph("folder"), "Agrupar en…", lambda: self.group_files(paths))
         menu.addAction(glyph("remove"), "Dejar de gestionar…", lambda: self.forget(paths))
         menu.addSeparator()
@@ -617,12 +608,6 @@ class Collection(QWidget):
             self.status.setText(f"{count} {'título' if count == 1 else 'títulos'}")
             if not count:
                 self.stack.setCurrentWidget(self.empty)
-
-    def change_favorites(self, paths, enabled):
-        self.catalog.set_favorite(paths, enabled)
-        self.reload()
-        action = "Se añadió la selección a" if enabled else "Se quitó la selección de"
-        self.status.setText(f"{action} Favoritos.")
 
     def new_folder(self):
         name, ok = QInputDialog.getText(self, "Nueva carpeta virtual", "Nombre de la carpeta")

@@ -16,7 +16,7 @@ Las vistas de portadas muestran el formato y la última página leída. La selec
 
 En **Mi colección**, **Todos los archivos** muestra también los libros guardados en subcarpetas. Selecciona una carpeta del árbol para filtrar. Los botones **Importar archivos…** e **Importar carpeta…** permiten incorporar accesos; el segundo recorre el árbol completo y conserva su estructura. Las importaciones repetidas respetan los accesos existentes.
 
-La estrella de cada título se llena de amarillo al añadirlo a **Favoritos** y vuelve al contorno al retirarlo. En las vistas de portadas está en la esquina superior derecha. En lista y detalles está junto al nombre. Usa el clic derecho sobre uno o más títulos para añadirlos o retirarlos de Favoritos.
+La estrella de cada título se llena de amarillo al añadirlo a **Favoritos** y vuelve al contorno al retirarlo. En las vistas de portadas está en la esquina superior derecha. En lista y detalles está junto al nombre.
 
 En **Escenas y vistos**, activa **Gestionar escenas** para editar el nombre y las etiquetas de un marcador o eliminar varios. En **Vistos**, selecciona una lectura para continuar, selecciona varias para quitarlas o usa **Vaciar historial…**. Se conserva la página guardada. Los marcadores y el progreso de un título retirado vuelven a estar disponibles si lo importas en la misma ubicación.
 

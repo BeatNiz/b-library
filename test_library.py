@@ -93,7 +93,15 @@ class LibraryTests(unittest.TestCase):
         collection.stack.currentWidget().selectAll()
         menu = QMenu()
         collection.fill_actions(menu, collection.selected())
-        next(a for a in menu.actions() if a.text() == "Añadir a Favoritos").trigger()
+        labels = [action.text() for action in menu.actions()]
+        self.assertNotIn("Añadir a Favoritos", labels)
+        self.assertNotIn("Quitar de Favoritos", labels)
+        self.window.show()
+        self.app.processEvents()
+        view = collection.icons
+        index = collection.model.index(0, 0)
+        star = view.itemDelegateForIndex(index).star_rect(view.visualRect(index))
+        QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=star.center())
         tabs.setCurrentWidget(self.window.favorites)
         self.assertEqual(self.window.favorites.model.item(0).data(), str(books[2]))
         tabs.setCurrentWidget(collection)
