@@ -134,7 +134,9 @@ class Reader(TkinterDnD.Tk):
                 self.db.execute("ALTER TABLE bookmarks ADD COLUMN name TEXT NOT NULL DEFAULT ''")
             if "tags" not in columns:
                 self.db.execute("ALTER TABLE bookmarks ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
-        self.iconbitmap(str(ASSETS / "reader.ico"))
+        icon_path = str(ASSETS / "reader.ico")
+        self.iconbitmap(default=icon_path)
+        self.iconbitmap(icon_path)
         with Image.open(ASSETS / "mark.png") as mark:
             self.mark = ImageTk.PhotoImage(mark.resize((34, 34), Image.Resampling.LANCZOS))
         with Image.open(ASSETS / "astro-skull.webp") as banner:
@@ -904,6 +906,8 @@ class Reader(TkinterDnD.Tk):
 
 if __name__ == "__main__":
     import ctypes
+    with suppress(OSError, AttributeError):
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("BeatNiz.BReader")
     with suppress(OSError, AttributeError):
         ctypes.windll.shcore.SetProcessDpiAwareness(1)
     app = Reader()
