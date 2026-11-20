@@ -78,6 +78,7 @@ from catalog import (
     Catalog,
     FORMATS,
     STATES,
+    completion_text,
     folder_name,
     matches_title,
     search_terms,
@@ -94,9 +95,12 @@ DETAIL_COLUMNS = {
     "read_state": "Estado de lectura",
     **BIB_FIELDS,
     "page": "Leído hasta la página",
+    "completed_at": "Fecha de finalización",
 }
 EXTRA_FIELDS = tuple(key for key in BIB_FIELDS if key != "title")
 PAGE_COLUMN = list(DETAIL_COLUMNS).index("page")
+COMPLETION_COLUMN = list(DETAIL_COLUMNS).index("completed_at")
+SHELF_COMPLETION = Qt.UserRole + 1
 HIDDEN_COLUMNS_KEY = "details/hiddenColumns"
 
 
@@ -502,6 +506,9 @@ class Collection(QWidget):
         self.columns_button.clicked.connect(self.choose_columns)
         bar.addWidget(self.columns_button)
         bar.addWidget(self.view)
+        self.folder_completion = QLabel()
+        self.folder_completion.setObjectName("caption")
+        content.addWidget(self.folder_completion)
         filters = QHBoxLayout()
         content.addLayout(filters)
         self.title_query = QLineEdit()
@@ -558,6 +565,7 @@ class Collection(QWidget):
         header.setStretchLastSection(False)
         header.setMinimumSectionSize(65)
         header.moveSection(header.visualIndex(2), header.count() - 1)
+        header.moveSection(header.visualIndex(COMPLETION_COLUMN), header.visualIndex(3) + 1)
         self.details.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
         widths = {"title": 235, "format": 80, "location": 260, "notes": 300}
         for column, (key, label) in enumerate(DETAIL_COLUMNS.items()):
@@ -661,7 +669,7 @@ class Collection(QWidget):
             for shelf, item in self.shelf_nodes.items()
             if keep_expansion and item.childCount() and not item.isExpanded()
         }
-        entries = self.catalog.shelf_entries(self.favorites)
+        entries = self.catalog.shelf_entries(self.favorites, with_completion=True)
         self.folder_panel.setVisible(not self.favorites or bool(entries))
         self.tree.blockSignals(True)
         self.tree.clear()
@@ -672,7 +680,7 @@ class Collection(QWidget):
         root.setIcon(0, glyph("library", "active"))
         root.setData(0, Qt.UserRole, "")
         nodes = {"": root}
-        for shelf, series, favorite, is_read in entries:
+        for shelf, series, favorite, is_read, completed_at in entries:
             parent, _, leaf = shelf.rpartition("/")
             if self.favorites:
                 item = QTreeWidgetItem(self.tree, [shelf])
@@ -680,7 +688,17 @@ class Collection(QWidget):
                 item = QTreeWidgetItem(nodes[parent], [leaf])
             item.setIcon(0, glyph("spread" if series else "folder"))
             item.setData(0, Qt.UserRole, shelf)
-            item.setToolTip(0, shelf)
+            if is_read:
+                stamp = completion_text(completed_at)
+                summary = (
+                    f"Carpeta completada el {stamp}"
+                    if stamp
+                    else "Carpeta completada · Fecha sin registrar"
+                )
+                item.setData(0, SHELF_COMPLETION, summary)
+                item.setToolTip(0, f"{shelf}\n{summary}")
+            else:
+                item.setToolTip(0, shelf)
             self.add_folder_mark(item, shelf, "favorite", bool(favorite), 1)
             self.add_folder_mark(item, shelf, "is_read", bool(is_read), 2)
             nodes[shelf] = item
@@ -724,6 +742,7 @@ class Collection(QWidget):
         if item is None:
             return
         self.group = item.data(0, Qt.UserRole) or ""
+        self.folder_completion.setText(item.data(0, SHELF_COMPLETION) or "")
         self.reload_files()
 
     def reload_files(self):
@@ -736,7 +755,7 @@ class Collection(QWidget):
         state = self.state_filter.currentIndex() - 1
         only_fav = (self.favorites and not self.group) or self.only_favorites.isChecked()
         records = self.catalog.db.execute(
-            f"SELECT f.path,f.favorite,f.read_state,f.volume_order,r.page,f.title{extra_sql} FROM library_files f "
+            f"SELECT f.path,f.favorite,f.read_state,f.volume_order,r.page,f.title,f.completed_at{extra_sql} FROM library_files f "
             "LEFT JOIN recent r ON f.path=r.path WHERE (?='' OR f.shelf=? OR (? AND instr(f.shelf, ? || '/')=1)) "
             "AND (?=-1 OR f.read_state=?) AND (?=0 OR f.favorite=1)",
             (self.group, self.group, self.favorites, self.group, state, state, only_fav),
@@ -750,7 +769,7 @@ class Collection(QWidget):
         ]
         rows.sort(key=lambda r: volume_key((r[0], r[3] if series else None), r[5]))
         icon = glyph("book")
-        for filename, favorite, read_state, _, page, title, *metadata in rows:
+        for filename, favorite, read_state, _, page, title, completed_at, *metadata in rows:
             path = Path(filename)
             name = QStandardItem(icon, title or path.stem)
             name.setData(str(path))
@@ -769,6 +788,12 @@ class Collection(QWidget):
                     cell.setToolTip(value)
                     items.append(cell)
                 items.append(QStandardItem(page_text(read_state, page)))
+                items.append(
+                    QStandardItem(
+                        completion_text(completed_at)
+                        or ("Sin registrar" if read_state == 2 else "")
+                    )
+                )
             self.model.appendRow(items)
         self.heading.setText(
             self.group.rpartition("/")[2]
@@ -839,6 +864,9 @@ class Collection(QWidget):
             hidden = []
         for column, key in enumerate(DETAIL_COLUMNS):
             self.details.setColumnHidden(column, key in hidden)
+        self.folder_completion.setVisible(
+            bool(self.folder_completion.text()) and "completed_at" not in hidden
+        )
 
     def set_view(self, *_):
         if self.view.currentIndex() == 1 and not self.details_loaded:
@@ -851,6 +879,8 @@ class Collection(QWidget):
         self.columns_button.setVisible(index == 1)
         if index == 1:
             self.apply_columns()
+        else:
+            self.folder_completion.hide()
         self.settings.setValue(self.view_key, self.view.currentText())
         self.stack.setCurrentWidget(
             (self.details if index == 1 else self.icons) if self.model.rowCount() else self.empty
@@ -984,6 +1014,10 @@ class Collection(QWidget):
             item.setData(0, LAST_PAGE)
         self.model.setData(index.siblingAtColumn(3), STATES[state])
         if self.details_loaded:
+            stamp = self.catalog.db.execute(
+                "SELECT completed_at FROM library_files WHERE path=?", (item.data(),)
+            ).fetchone()[0]
+            self.model.setData(index.siblingAtColumn(COMPLETION_COLUMN), completion_text(stamp))
             self.model.setData(
                 index.siblingAtColumn(PAGE_COLUMN), page_text(state, item.data(LAST_PAGE))
             )

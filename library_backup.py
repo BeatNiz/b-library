@@ -6,11 +6,13 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from catalog import BIB_FIELDS, FORMATS, folder_name, validate_bibliography
+from catalog import BIB_FIELDS, FORMATS, completion_text, folder_name, validate_bibliography
 
 COLUMNS = {
-    "shelves": "name,is_series,favorite,is_read",
-    "library_files": "path,shelf,favorite,read_state,volume_order," + ",".join(BIB_FIELDS),
+    "shelves": "name,is_series,favorite,is_read,completed_at",
+    "library_files": "path,shelf,favorite,read_state,volume_order,"
+    + ",".join(BIB_FIELDS)
+    + ",completed_at",
     "recent": "path,page,used",
     "reading_modes": "path,manga,spread",
     "bookmarks": "path,page,name,tags",
@@ -37,7 +39,7 @@ def export_library(db, destination):
     try:
         with tmp:
             json.dump(
-                {"format": "B-Library", "version": 3, "tables": tables}, tmp, ensure_ascii=False
+                {"format": "B-Library", "version": 4, "tables": tables}, tmp, ensure_ascii=False
             )
         os.replace(tmp.name, destination)
     finally:
@@ -50,7 +52,7 @@ def read_backup(source):
     if (
         not isinstance(data, dict)
         or data.get("format") != "B-Library"
-        or data.get("version") not in (1, 2, 3)
+        or data.get("version") not in (1, 2, 3, 4)
     ):
         raise ValueError("Selecciona una copia de B-Library compatible.")
     tables = data.get("tables")
@@ -69,17 +71,29 @@ def read_backup(source):
                 if not isinstance(row, list) or len(row) != 5:
                     raise ValueError("La copia contiene una ficha antigua inválida.")
                 row.extend([""] * len(BIB_FIELDS))
+            if table in ("shelves", "library_files") and data["version"] < 4:
+                if not isinstance(row, list) or len(row) != len(columns) - 1:
+                    raise ValueError("La copia contiene una fila antigua inválida.")
+                row.append(None)
             if not isinstance(row, list) or len(row) != len(columns):
                 raise ValueError("La copia contiene una fila inválida.")
             if table == "library_files":
                 validate_bibliography(dict(zip(BIB_FIELDS, row[5:])))
+            if table in ("shelves", "library_files") and row[-1] is not None:
+                required_state = 1 if table == "shelves" else 2
+                if row[3] != required_state or type(row[-1]) is not int or row[-1] < 0:
+                    raise ValueError("La fecha de finalización es inválida.")
+                try:
+                    completion_text(row[-1])
+                except (OverflowError, OSError, ValueError) as exc:
+                    raise ValueError("La fecha de finalización es inválida.") from exc
             for key, value in zip(columns, row):
                 if key in BIB_FIELDS:
                     continue
                 if key in {"path", "name", "tags", "shelf"}:
                     if not isinstance(value, str) or "\0" in value:
                         raise ValueError("La copia contiene texto inválido.")
-                elif value is None and key in {"used", "volume_order"}:
+                elif value is None and key in {"used", "volume_order", "completed_at"}:
                     continue
                 elif type(value) is not int or not 0 <= value <= 2**63 - 1:
                     raise ValueError("La copia contiene un valor numérico inválido.")

@@ -18,24 +18,30 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from catalog import BIB_FIELDS, STATES, volume_key
+from catalog import BIB_FIELDS, STATES, completion_text, volume_key
 
-LIST_FIELDS = {**BIB_FIELDS, "read_state": "Estado de lectura", "page": "Leído hasta la página"}
+LIST_FIELDS = {
+    **BIB_FIELDS,
+    "read_state": "Estado de lectura",
+    "page": "Leído hasta la página",
+    "completed_at": "Fecha de finalización",
+}
 
 
 def collection_records(db):
     """Take one catalog snapshot so the preview and saved file match."""
     rows = db.execute(
         f"SELECT f.shelf,f.path,CASE WHEN s.is_series=1 THEN f.volume_order END,"
-        f"f.read_state,r.page,{','.join('f.' + key for key in BIB_FIELDS)} "
+        f"f.read_state,r.page,f.completed_at,{','.join('f.' + key for key in BIB_FIELDS)} "
         "FROM library_files f LEFT JOIN recent r ON f.path=r.path "
         "LEFT JOIN shelves s ON s.name=f.shelf"
     )
     records = []
-    for shelf, path, position, state, page, *metadata in rows:
+    for shelf, path, position, state, page, completed_at, *metadata in rows:
         fields = dict(zip(BIB_FIELDS, metadata))
         fields["read_state"] = STATES[state]
         fields["page"] = str(page + 1) if state and page is not None else ""
+        fields["completed_at"] = completion_text(completed_at)
         folder = tuple(shelf.split("/")) if shelf else ()
         records.append((folder, path, position, fields))
     records.sort(

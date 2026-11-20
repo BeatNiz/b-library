@@ -24,6 +24,8 @@ La estrella de cada título se llena de amarillo al añadirlo a **Favoritos** y 
 
 En el árbol de **Carpetas**, pulsa la estrella para marcar o desmarcar una carpeta como favorita. Desde **Favoritos** puedes seleccionarla para ver sus archivos y los de sus subcarpetas. El icono de libro permite marcar o desmarcar una carpeta como leída.
 
+Al completar un archivo o una carpeta, B-Library guarda la fecha y la hora. En **Detalles**, consulta la columna **Fecha de finalización** para los archivos. Al seleccionar una carpeta completada, su fecha aparece debajo de su nombre. Las horas se muestran en la hora local del equipo. Al desmarcar un elemento se borra su fecha. Las marcas anteriores a esta función aparecen como *Sin registrar*.
+
 En **Ajustes → Marcas de carpetas** eliges por separado el alcance de **Favoritos** y **Leído**. Inicialmente, la estrella marca solo la carpeta y el libro marca toda su rama. Al desmarcar como leída una rama completa, sus archivos vuelven a **Sin empezar** y a la primera página. Los ajustes se guardan para las próximas acciones. Las marcas de cada carpeta se incluyen en la copia de seguridad de la biblioteca.
 
 En **Escenas y vistos**, activa **Gestionar escenas** para editar el nombre y las etiquetas de un marcador o eliminar varios. En **Vistos**, selecciona una lectura para continuar, selecciona varias para quitarlas o usa **Vaciar historial…**. Se conserva la página guardada. Los marcadores y el progreso de un título retirado vuelven a estar disponibles si lo importas en la misma ubicación.

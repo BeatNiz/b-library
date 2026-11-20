@@ -14,6 +14,7 @@ from unittest.mock import patch
 from PySide6.QtCore import QEvent, QSettings, Qt
 from PySide6.QtTest import QTest
 from bibliography_dialog import BibliographyDialog
+from catalog import completion_text
 from folder_settings import SettingsDialog, includes_contents
 from collection import DETAIL_COLUMNS, FAVORITE, Collection
 from PySide6.QtWidgets import (
@@ -192,6 +193,71 @@ class LibraryTests(unittest.TestCase):
         self.assertTrue(includes_contents(saved, "favorite"))
         self.assertFalse(includes_contents(saved, "is_read"))
 
+    def test_completion_dates_in_folders_details_and_backups(self):
+        w = self.window
+        c = w.collection
+        shelf = w.catalog.add_shelf("", "Serie")
+        child = w.catalog.add_shelf(shelf, "Extras")
+        a, b = self.root / "A.cbz", self.root / "B.pdf"
+        for path, group in ((a, shelf), (b, child)):
+            path.touch()
+            w.catalog.add([path], group)
+        now = 1700000000
+        w.db.create_function("unixepoch", 0, lambda: now)
+
+        def file_dates():
+            return [
+                t for t, in w.db.execute("SELECT completed_at FROM library_files ORDER BY path")
+            ]
+
+        def folder_dates():
+            return [t for t, in w.db.execute("SELECT completed_at FROM shelves ORDER BY name")]
+
+        w.catalog.set_state([a], 2)
+        first = now
+        now += 60
+        w.home()
+        c.view.setCurrentText("Detalles")
+        c.tree.setCurrentItem(c.shelf_nodes[shelf])
+        c.mark_folder(shelf, "is_read", True)
+        col = list(DETAIL_COLUMNS).index("completed_at")
+        self.assertEqual(file_dates(), [first, now])
+        self.assertEqual(folder_dates(), [now, now])
+        self.assertEqual(c.model.item(0, col).text(), completion_text(first))
+        self.assertIn(completion_text(now), c.folder_completion.text())
+        self.assertFalse(c.folder_completion.isHidden())
+        backup = self.root / "Fecha.blibrary"
+        export_library(w.db, backup)
+        c.mark_folder(shelf, "is_read", False)
+        self.assertEqual(file_dates(), [None, None])
+        self.assertEqual(folder_dates(), [None, None])
+        self.assertTrue(c.folder_completion.isHidden())
+        self.assertEqual(c.model.item(0, col).text(), "")
+        restore_library(w.db, read_backup(backup), {})
+        self.assertEqual(file_dates(), [first, now])
+        self.assertEqual(folder_dates(), [now, now])
+        w.catalog.set_shelf_mark(shelf, "is_read", False, recursive=False)
+        self.assertEqual(folder_dates(), [None, now])
+        self.assertEqual(file_dates(), [first, now])
+        fields, _, page = w.catalog.bibliography(a)
+        w.catalog.save_bibliography(a, fields, 1, page)
+        self.assertIsNone(file_dates()[0])
+        now += 90
+        w.catalog.save_bibliography(a, fields, 2, page)
+        self.assertEqual(file_dates()[0], now)
+        previous = json.loads(backup.read_text("utf8"))
+        previous["version"] = 3
+        for table in ("library_files", "shelves"):
+            for row in previous["tables"][table]:
+                row.pop()
+        backup.write_text(json.dumps(previous), "utf8")
+        restore_library(w.db, read_backup(backup), {})
+        c.reload()
+        self.assertEqual(c.model.item(0, col).text(), "Sin registrar")
+        self.assertIn("Fecha sin registrar", c.folder_completion.text())
+        w.catalog.set_state([a], 2)
+        self.assertEqual(file_dates(), [None, None])
+
     def test_folder_marks_backup_and_legacy_defaults(self):
         w = self.window
         shelf = w.catalog.add_shelf("", "Vacía")
@@ -247,6 +313,19 @@ class LibraryTests(unittest.TestCase):
         w.double.setChecked(True)
         w.go(1)
         self.assertEqual(w.following, str(books[1]))
+        stamp = w.db.execute(
+            "SELECT completed_at FROM library_files WHERE path=?", (str(books[0]),)
+        ).fetchone()[0]
+        self.assertIsInstance(stamp, int)
+        w.db.create_function("unixepoch", 0, lambda: stamp + 90)
+        w.go(0)
+        w.go(1)
+        self.assertEqual(
+            w.db.execute(
+                "SELECT completed_at FROM library_files WHERE path=?", (str(books[0]),)
+            ).fetchone()[0],
+            stamp,
+        )
         self.assertEqual(
             w.db.execute(
                 "SELECT read_state FROM library_files WHERE path=?", (str(books[0]),)
@@ -364,9 +443,11 @@ class LibraryTests(unittest.TestCase):
         idx = cell("title").index()
         c.toggle_read(idx)
         self.assertEqual(cell("read_state").text(), "Terminado")
+        self.assertRegex(cell("completed_at").text(), r"^\d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2}$")
         self.assertEqual(cell("page").text(), "9")
         c.toggle_read(idx)
         self.assertEqual(cell("page").text(), "Sin registrar")
+        self.assertEqual(cell("completed_at").text(), "")
 
         def choose(dialog):
             checks = dialog.findChildren(QCheckBox)

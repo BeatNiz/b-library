@@ -1,6 +1,6 @@
 """Virtual library and recoverable Windows file moves."""
 
-from datetime import date
+from datetime import date, datetime
 import ctypes
 import hashlib
 import os
@@ -31,6 +31,14 @@ BIB_FIELDS = {
     "notes": "Notas",
 }
 WORK_TYPES = ("", "Cómic", "Manga", "Libro", "Otro")
+
+
+def completion_text(timestamp):
+    return (
+        datetime.fromtimestamp(timestamp).strftime("%d/%m/%Y %H:%M:%S")
+        if timestamp is not None
+        else ""
+    )
 
 
 def validate_bibliography(fields):
@@ -143,6 +151,20 @@ class Catalog:
                     db.execute(
                         f"ALTER TABLE shelves ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"
                     )
+            # Observe real state transitions, including automatic completion in the reader.
+            # Restoring a row or migrating a legacy mark must preserve its (possibly unknown) date.
+            for table, known, state, finished in (
+                ("shelves", shelf_columns, "is_read", 1),
+                ("library_files", columns, "read_state", 2),
+            ):
+                if "completed_at" not in known:
+                    db.execute(f"ALTER TABLE {table} ADD COLUMN completed_at INTEGER")
+                db.execute(
+                    f"CREATE TRIGGER IF NOT EXISTS {table}_completion AFTER UPDATE OF {state} ON {table} "
+                    f"WHEN (NEW.{state}={finished}) <> (OLD.{state}={finished}) BEGIN "
+                    f"UPDATE {table} SET completed_at=CASE WHEN NEW.{state}={finished} THEN unixepoch() END "
+                    "WHERE rowid=NEW.rowid; END"
+                )
         self.recover()
 
     def shelves(self):
@@ -150,9 +172,10 @@ class Catalog:
             r[0] for r in self.db.execute("SELECT name FROM shelves ORDER BY name COLLATE NOCASE")
         ]
 
-    def shelf_entries(self, favorites_only=False):
+    def shelf_entries(self, favorites_only=False, *, with_completion=False):
+        extra = ",completed_at" if with_completion else ""
         return self.db.execute(
-            "SELECT name,is_series,favorite,is_read FROM shelves "
+            f"SELECT name,is_series,favorite,is_read{extra} FROM shelves "
             "WHERE (?=0 OR favorite=1) ORDER BY name COLLATE NOCASE",
             (favorites_only,),
         ).fetchall()
