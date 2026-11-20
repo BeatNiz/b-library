@@ -14,9 +14,10 @@ from unittest.mock import patch
 from PySide6.QtCore import QEvent, QSettings, Qt
 from PySide6.QtTest import QTest
 from bibliography_dialog import BibliographyDialog
-from collection import FAVORITE
+from collection import DETAIL_COLUMNS, FAVORITE, Collection
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QDialog,
     QMenu,
     QFileDialog,
@@ -238,6 +239,97 @@ class LibraryTests(unittest.TestCase):
         dialog.accept()
         self.assertEqual(w.catalog.bibliography(book)[1:], (0, 0))
         self.assertEqual(w.catalog.recents(), [(str(book), 0)])
+
+    def test_details_show_the_whole_record_and_remember_columns(self):
+        w = self.window
+        c = w.collection
+        path = self.root / "Órbita.cbz"
+        path.touch()
+        w.catalog.add([path])
+        w.catalog.set_favorite([path], True)
+        fields, _, _ = w.catalog.bibliography(path)
+        fields.update({key: key + " á" for key in fields})
+        fields.update(work_type="Manga", publication_date="2020-05", notes="Uno\nDos")
+        w.catalog.save_bibliography(path, fields, 1, 9)
+        w.home()
+        w.show()
+        c.view.setCurrentText("Detalles")
+        self.app.processEvents()
+        self.assertTrue(c.columns_button.isVisible())
+        keys = list(DETAIL_COLUMNS)
+
+        def cell(key):
+            return c.model.item(0, keys.index(key))
+
+        for i, key in enumerate(keys):
+            self.assertFalse(c.details.isColumnHidden(i))
+            self.assertEqual(c.model.headerData(i, Qt.Horizontal), DETAIL_COLUMNS[key])
+        for key, value in fields.items():
+            self.assertEqual(cell(key).text(), " ".join(value.splitlines()))
+        self.assertEqual(cell("notes").toolTip(), fields["notes"])
+        self.assertEqual(cell("page").text(), "9")
+        self.assertEqual(cell("read_state").text(), "En lectura")
+        idx = cell("title").index()
+        c.toggle_read(idx)
+        self.assertEqual(cell("read_state").text(), "Terminado")
+        self.assertEqual(cell("page").text(), "9")
+        c.toggle_read(idx)
+        self.assertEqual(cell("page").text(), "Sin registrar")
+
+        def choose(dialog):
+            checks = dialog.findChildren(QCheckBox)
+            for check in checks:
+                check.setChecked(False)
+            apply = next(b for b in dialog.findChildren(QPushButton) if b.text() == "Aplicar")
+            self.assertFalse(apply.isEnabled())
+            next(ch for ch in checks if ch.text() == "Editorial").setChecked(True)
+            apply.click()
+            return dialog.result()
+
+        with patch.object(QDialog, "exec", choose):
+            c.columns_button.click()
+        c.title_query.setText("orbita")
+        self.assertEqual(
+            [k for i, k in enumerate(keys) if not c.details.isColumnHidden(i)], ["publisher"]
+        )
+        c.details.setCurrentIndex(cell("publisher").index())
+        self.assertEqual(c.selected(), [str(path)])
+        w.tabs.setCurrentWidget(w.favorites)
+        fav = w.favorites
+        fav.view.setCurrentText("Detalles")
+        self.assertTrue(fav.details.isColumnHidden(0))
+        self.assertFalse(fav.details.isColumnHidden(keys.index("publisher")))
+        c.settings.sync()
+        stored = QSettings(c.settings.fileName(), QSettings.IniFormat)
+        with patch("collection.QSettings", return_value=stored):
+            reopened = Collection(w.catalog)
+        self.addCleanup(reopened.close)
+        self.assertTrue(reopened.details.isColumnHidden(0))
+
+        def show_all(dialog):
+            buttons = {b.text(): b for b in dialog.findChildren(QPushButton)}
+            buttons["Mostrar todo"].click()
+            self.assertTrue(all(ch.isChecked() for ch in dialog.findChildren(QCheckBox)))
+            buttons["Cancelar"].click()
+            return dialog.result()
+
+        with patch.object(QDialog, "exec", show_all):
+            fav.columns_button.click()
+        self.assertTrue(fav.details.isColumnHidden(0))
+
+        def restore(dialog):
+            buttons = {b.text(): b for b in dialog.findChildren(QPushButton)}
+            buttons["Mostrar todo"].click()
+            buttons["Aplicar"].click()
+            return dialog.result()
+
+        with patch.object(QDialog, "exec", restore):
+            fav.columns_button.click()
+        w.tabs.setCurrentWidget(c)
+        self.assertTrue(all(not c.details.isColumnHidden(i) for i in range(len(keys))))
+        c.view.setCurrentText("Lista")
+        self.assertFalse(c.columns_button.isVisible())
+        self.assertEqual(w.catalog.bibliography(path)[0], fields)
 
     def test_export_collection_from_toolbar_with_selected_fields(self):
         w = self.window

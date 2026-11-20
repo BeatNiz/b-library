@@ -16,6 +16,8 @@ Las vistas de portadas muestran el formato y la última página leída. La selec
 
 En **Mi colección**, **Todos los archivos** muestra también los libros guardados en subcarpetas. Selecciona una carpeta del árbol para filtrar. Los botones **Importar archivos…** e **Importar carpeta…** permiten incorporar accesos; el segundo recorre el árbol completo y conserva su estructura. Las importaciones repetidas respetan los accesos existentes.
 
+En la vista **Detalles**, cada fila muestra la ficha bibliográfica completa, el formato y la ubicación del archivo. Usa el desplazamiento horizontal para recorrer las columnas. Pulsa **Columnas…** para elegir los campos visibles y **Aplicar** para guardar la selección. **Mi colección** y **Favoritos** comparten esta preferencia. **Mostrar todo** permite recuperar todas las columnas.
+
 Con clic derecho sobre un título, abre **Ficha bibliográfica…**. En **Obra** puedes editar el título, tipo de obra, autoría, ilustración, serie y tomo. **Publicación** reúne editorial, fecha (año, año-mes o fecha completa), edición, idioma, ISBN y notas. En **Lectura** puedes cambiar la página de reanudación y marcar la lectura como terminada. La biblioteca permite buscar por el título de la ficha o por el nombre original del archivo.
 
 La estrella de cada título se llena de amarillo al añadirlo a **Favoritos** y vuelve al contorno al retirarlo. En las vistas de portadas está en la esquina superior derecha. En lista y detalles está junto al nombre.

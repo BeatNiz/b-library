@@ -39,6 +39,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QPushButton,
     QComboBox,
+    QCheckBox,
+    QGridLayout,
     QLabel,
     QTreeWidget,
     QTreeWidgetItem,
@@ -59,7 +61,6 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressDialog,
     QStyle,
-    QHeaderView,
     QStyledItemDelegate,
     QSizePolicy,
     QStyleOptionViewItem,
@@ -69,11 +70,37 @@ from PySide6.QtWidgets import (
 from theme import ButtonGlyph, glyph
 from books import Book
 from bibliography_dialog import BibliographyDialog
-from catalog import Catalog, FORMATS, STATES, folder_name, matches_title, search_terms, volume_key
+from catalog import (
+    BIB_FIELDS,
+    Catalog,
+    FORMATS,
+    STATES,
+    folder_name,
+    matches_title,
+    search_terms,
+    volume_key,
+)
 from listing_export import ListingDialog, collection_records
 from library_backup import export_library, read_backup, match_locations, restore_library
 
 VIEWS = ("Lista", "Detalles", "Íconos grandes", "Íconos medianos", "Íconos pequeños")
+DETAIL_COLUMNS = {
+    "title": BIB_FIELDS["title"],
+    "format": "Formato",
+    "location": "Ubicación en Windows",
+    "read_state": "Estado de lectura",
+    **BIB_FIELDS,
+    "page": "Leído hasta la página",
+}
+EXTRA_FIELDS = tuple(key for key in BIB_FIELDS if key != "title")
+PAGE_COLUMN = list(DETAIL_COLUMNS).index("page")
+HIDDEN_COLUMNS_KEY = "details/hiddenColumns"
+
+
+def page_text(state, index):
+    return str(index + 1) if state and index is not None else "Sin registrar"
+
+
 CARD_SIZES = (QSize(178, 262), QSize(138, 189), QSize(110, 148))
 COVER_READY = Qt.UserRole + 3
 LAST_PAGE = Qt.UserRole + 4
@@ -454,6 +481,11 @@ class Collection(QWidget):
         for name, symbol in zip(VIEWS, ("list", "details", "grid", "grid", "grid")):
             self.view.addItem(glyph(symbol), name)
         self.view.setCurrentText(self.settings.value(self.view_key, "Íconos grandes"))
+        self.columns_button = QPushButton("Columnas…")
+        ButtonGlyph(self.columns_button, "details")
+        self.columns_button.setToolTip("Elegir los datos visibles en Detalles")
+        self.columns_button.clicked.connect(self.choose_columns)
+        bar.addWidget(self.columns_button)
         bar.addWidget(self.view)
         filters = QHBoxLayout()
         content.addLayout(filters)
@@ -493,6 +525,8 @@ class Collection(QWidget):
         self.icons.setMovement(QListView.Static)
         self.icons.setWordWrap(True)
         self.model = QStandardItemModel(self)
+        self.model.setHorizontalHeaderLabels(list(DETAIL_COLUMNS.values()))
+        self.details_loaded = False
         for widget in (self.details, self.icons):
             widget.setModel(self.model)
             widget.setEditTriggers(QAbstractItemView.NoEditTriggers)
@@ -505,6 +539,15 @@ class Collection(QWidget):
                 lambda idx: self.opened.emit(self.model.item(idx.row(), 0).data())
             )
             self.stack.addWidget(widget)
+        header = self.details.header()
+        header.setStretchLastSection(False)
+        header.setMinimumSectionSize(65)
+        header.moveSection(header.visualIndex(2), header.count() - 1)
+        self.details.setHorizontalScrollMode(QAbstractItemView.ScrollPerPixel)
+        widths = {"title": 235, "format": 80, "location": 260, "notes": 300}
+        for column, (key, label) in enumerate(DETAIL_COLUMNS.items()):
+            width = max(header.fontMetrics().horizontalAdvance(label) + 30, widths.get(key, 150))
+            self.details.setColumnWidth(column, width)
         self.empty = QLabel()
         self.empty.setAlignment(Qt.AlignCenter)
         self.empty.setWordWrap(True)
@@ -626,17 +669,16 @@ class Collection(QWidget):
         self.reload_files()
 
     def reload_files(self):
-        self.model.clear()
-        self.model.setHorizontalHeaderLabels(
-            ["Título", "Formato", "Ubicación en Windows", "Estado"]
-        )
+        self.model.removeRows(0, self.model.rowCount())
+        self.details_loaded = self.view.currentIndex() == 1
+        extra_sql = "".join(f",f.{key}" for key in EXTRA_FIELDS) if self.details_loaded else ""
         query = self.title_query.text().strip()
         terms = search_terms(query)
         fmt = self.format_filter.currentText().lower() if self.format_filter.currentIndex() else ""
         state = self.state_filter.currentIndex() - 1
         only_fav = self.favorites or self.only_favorites.isChecked()
         records = self.catalog.db.execute(
-            "SELECT f.path,f.favorite,f.read_state,f.volume_order,r.page,f.title FROM library_files f "
+            f"SELECT f.path,f.favorite,f.read_state,f.volume_order,r.page,f.title{extra_sql} FROM library_files f "
             "LEFT JOIN recent r ON f.path=r.path WHERE (?='' OR f.shelf=?) AND (?=-1 OR f.read_state=?) AND (?=0 OR f.favorite=1)",
             (self.group, self.group, state, state, only_fav),
         )
@@ -649,24 +691,26 @@ class Collection(QWidget):
         ]
         rows.sort(key=lambda r: volume_key((r[0], r[3] if series else None), r[5]))
         icon = glyph("book")
-        for filename, favorite, read_state, _, page, title in rows:
+        for filename, favorite, read_state, _, page, title, *metadata in rows:
             path = Path(filename)
             name = QStandardItem(icon, title or path.stem)
             name.setData(str(path))
             name.setData(bool(favorite), FAVORITE)
             name.setToolTip(str(path))
             name.setData(page, LAST_PAGE)
-            self.model.appendRow(
-                [
-                    name,
-                    QStandardItem(path.suffix[1:].upper()),
-                    QStandardItem(str(path.parent)),
-                    QStandardItem(STATES[read_state]),
-                ]
-            )
-        self.details.header().setSectionResizeMode(0, QHeaderView.Stretch)
-        self.details.setColumnWidth(1, 75)
-        self.details.setColumnWidth(2, 230)
+            items = [
+                name,
+                QStandardItem(path.suffix[1:].upper()),
+                QStandardItem(str(path.parent)),
+                QStandardItem(STATES[read_state]),
+            ]
+            if self.details_loaded:
+                for value in metadata:
+                    cell = QStandardItem(" ".join(value.splitlines()) or "—")
+                    cell.setToolTip(value)
+                    items.append(cell)
+                items.append(QStandardItem(page_text(read_state, page)))
+            self.model.appendRow(items)
         self.heading.setText(
             "Favoritos" if self.favorites else self.group.rpartition("/")[2] or "Todos los archivos"
         )
@@ -681,10 +725,68 @@ class Collection(QWidget):
             )
         )
         self.status.setText(f"{len(rows)} {'título' if len(rows)==1 else 'títulos'}")
-        self.set_view()
+        self.apply_view()
+
+    def choose_columns(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Columnas de la vista Detalles")
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("Selecciona los datos que quieres ver en cada fila."))
+        grid = QGridLayout()
+        layout.addLayout(grid)
+        checks = []
+        for i in range(self.details.header().count()):
+            column = self.details.header().logicalIndex(i)
+            label = self.model.headerData(column, Qt.Horizontal)
+            check = QCheckBox(label)
+            check.setChecked(not self.details.isColumnHidden(column))
+            grid.addWidget(check, i // 2, i % 2)
+            checks.append((column, check))
+        buttons = QDialogButtonBox()
+        show_all = buttons.addButton("Mostrar todo", QDialogButtonBox.ResetRole)
+
+        def check_all():
+            for _, check in checks:
+                check.setChecked(True)
+
+        show_all.clicked.connect(check_all)
+        apply = buttons.addButton("Aplicar", QDialogButtonBox.AcceptRole)
+        apply.setObjectName("primary")
+        buttons.addButton("Cancelar", QDialogButtonBox.RejectRole)
+
+        def update_apply():
+            apply.setEnabled(any(check.isChecked() for _, check in checks))
+
+        for _, check in checks:
+            check.toggled.connect(update_apply)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+        if dialog.exec() == QDialog.Accepted:
+            keys = list(DETAIL_COLUMNS)
+            hidden = [keys[col] for col, check in checks if not check.isChecked()]
+            self.settings.setValue(HIDDEN_COLUMNS_KEY, hidden)
+            self.apply_columns()
+        dialog.deleteLater()
+
+    def apply_columns(self):
+        hidden = self.settings.value(HIDDEN_COLUMNS_KEY, [], type=list)
+        if all(key in hidden for key in DETAIL_COLUMNS):
+            hidden = []
+        for column, key in enumerate(DETAIL_COLUMNS):
+            self.details.setColumnHidden(column, key in hidden)
 
     def set_view(self, *_):
+        if self.view.currentIndex() == 1 and not self.details_loaded:
+            self.reload_files()
+        else:
+            self.apply_view()
+
+    def apply_view(self):
         index = self.view.currentIndex()
+        self.columns_button.setVisible(index == 1)
+        if index == 1:
+            self.apply_columns()
         self.settings.setValue(self.view_key, self.view.currentText())
         self.stack.setCurrentWidget(
             (self.details if index == 1 else self.icons) if self.model.rowCount() else self.empty
@@ -817,6 +919,10 @@ class Collection(QWidget):
         if state == 0 and item.data(LAST_PAGE) is not None:
             item.setData(0, LAST_PAGE)
         self.model.setData(index.siblingAtColumn(3), STATES[state])
+        if self.details_loaded:
+            self.model.setData(
+                index.siblingAtColumn(PAGE_COLUMN), page_text(state, item.data(LAST_PAGE))
+            )
         self.model.dataChanged.emit(index, index)
         if self.state_filter.currentIndex() not in (0, state + 1):
             self.remove_visible_row(index)
