@@ -12,6 +12,7 @@ from collection import FAVORITE
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
+    QMenu,
     QFileDialog,
     QLineEdit,
     QMessageBox,
@@ -62,8 +63,9 @@ class LibraryTests(unittest.TestCase):
         collection.reload()
         self.assertEqual(collection.model.rowCount(), 1)
         collection.stack.currentWidget().selectAll()
-        collection.fill_actions(collection.actions)
-        next(a for a in collection.actions.actions() if a.text() == "Añadir a Favoritos").trigger()
+        menu = QMenu()
+        collection.fill_actions(menu, collection.selected())
+        next(a for a in menu.actions() if a.text() == "Añadir a Favoritos").trigger()
         tabs.setCurrentWidget(self.window.favorites)
         self.assertEqual(self.window.favorites.model.item(0).data(), str(books[2]))
         tabs.setCurrentWidget(collection)
@@ -85,9 +87,9 @@ class LibraryTests(unittest.TestCase):
         self.assertLessEqual(
             collection.icons.gridSize().height(), collection.icons.viewport().height()
         )
-        self.assertFalse(collection.manage.isEnabled())
+        self.assertFalse(collection.selected())
         collection.icons.selectAll()
-        self.assertTrue(collection.manage.isEnabled())
+        self.assertTrue(collection.selected())
         control = w.manga
 
         def appearance():
@@ -147,6 +149,76 @@ class LibraryTests(unittest.TestCase):
                 w.tabs.setCurrentWidget(c)
                 self.assertFalse(c.model.index(0, 0).data(FAVORITE))
 
+    def trigger_popup(self, text):
+        menu = self.app.activePopupWidget()
+        self.assertIsInstance(menu, QMenu)
+        action = next(a for a in menu.actions() if a.text() == text)
+        menu.close()
+        action.trigger()
+
+    def test_context_menu_targets_and_cancel(self):
+        w = self.window
+        books = [self.root / f"{i}.cbz" for i in range(3)]
+        for path in books:
+            path.touch()
+        w.catalog.add(books)
+        w.home()
+        w.show()
+        c = w.collection
+        c.view.setCurrentIndex(2)
+        self.app.processEvents()
+        c.icons.setCurrentIndex(c.model.index(0, 0))
+        clicked = c.model.index(2, 0)
+        where = c.icons.visualRect(clicked).center()
+
+        dialogs = []
+
+        def cancel(dialog):
+            dialogs.append((dialog.detailedText(), dialog.defaultButton().text()))
+            dialog.defaultButton().click()
+
+        with patch.object(c, "move_to_trash") as move, patch.object(QMessageBox, "exec", cancel):
+            c.file_menu(c.icons, where)
+            self.trigger_popup("Borrar del dispositivo…")
+        move.assert_not_called()
+        self.assertEqual(dialogs, [(str(books[2]), "Cancelar")])
+        self.assertEqual(len(w.catalog.files()), 3)
+
+        with patch.object(c, "confirm_removal", return_value=True):
+            c.file_menu(c.icons, where)
+            self.trigger_popup("Dejar de gestionar…")
+        self.assertTrue(books[2].is_file())
+        self.assertEqual({p for p, _ in w.catalog.files()}, set(map(str, books[:2])))
+
+    def test_partial_recycling_keeps_failed_entry(self):
+        w = self.window
+        paths = [self.root / f"{i}.pdf" for i in range(2)]
+        for path in paths:
+            path.touch()
+        w.catalog.add(paths)
+        w.catalog.set_favorite(paths, True)
+        with w.db:
+            for path in paths:
+                w.db.execute("INSERT INTO recent VALUES(?,2,100)", (str(path),))
+                w.db.execute("INSERT INTO bookmarks VALUES(?,2,'Escena','')", (str(path),))
+
+        def simulated_recycle(path):
+            if path == paths[1]:
+                raise OSError("La unidad rechazó el envío")
+            path.rename(self.root / "recycled.pdf")
+
+        c = w.collection
+        with patch.object(c, "confirm_removal", return_value=True), patch.object(
+            c, "move_to_trash", side_effect=simulated_recycle
+        ), patch.object(QMessageBox, "warning") as warning:
+            c.trash_files(list(map(str, paths)))
+        warning.assert_called_once()
+        self.assertEqual(w.catalog.favorites(), [str(paths[1])])
+        self.assertEqual(w.catalog.recents(), [(str(paths[1]), 2)])
+        self.assertEqual(w.search.list.topLevelItemCount(), 1)
+        self.assertTrue(paths[1].is_file())
+        self.assertFalse(paths[0].exists())
+
     def test_manage_scenes_and_seen(self):
         w = self.window
         book = self.root / "A.cbz"
@@ -187,8 +259,11 @@ class LibraryTests(unittest.TestCase):
         with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
             s.delete.click()
         self.assertEqual(s.list.topLevelItemCount(), 0)
+        w.show()
+        self.app.processEvents()
         w.seen.setCurrentItem(w.seen.topLevelItem(0))
-        w.remove_seen.click()
+        w.seen_menu(w.seen.visualItemRect(w.seen.currentItem()).center())
+        self.trigger_popup("Quitar de vistos")
         self.assertEqual(w.seen.topLevelItemCount(), 0)
         self.assertEqual(w.db.execute("SELECT page FROM recent").fetchone(), (3,))
         self.assertTrue(book.exists())

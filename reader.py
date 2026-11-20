@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QAbstractItemView,
     QSplitter,
     QMessageBox,
@@ -443,11 +444,12 @@ class Reader(QMainWindow):
         bar.addWidget(label("Vistos", "section"))
         bar.addStretch()
         self.resume = button("Continuar leyendo", self.resume_seen, symbol="resume")
-        self.remove_seen = button("Quitar de vistos", self.remove_selected_seen, symbol="remove")
         self.clear_seen = button("Vaciar historial…", self.clear_history, symbol="delete")
-        for control in (self.resume, self.remove_seen, self.clear_seen):
+        for control in (self.resume, self.clear_seen):
             bar.addWidget(control)
         self.seen = QTreeWidget()
+        self.seen.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.seen.customContextMenuRequested.connect(self.seen_menu)
         self.seen.setRootIsDecorated(False)
         self.seen.setHeaderLabels(["Título", "Última página"])
         self.seen.header().setSectionResizeMode(0, QHeaderView.Stretch)
@@ -577,7 +579,9 @@ class Reader(QMainWindow):
 
     def reload_scenes(self):
         self.search.reload(
-            self.db.execute("SELECT path,page,name,tags FROM bookmarks ORDER BY name,path,page")
+            self.db.execute(
+                "SELECT b.path,b.page,b.name,b.tags FROM bookmarks b JOIN library_files f ON f.path=b.path ORDER BY b.name,b.path,b.page"
+            )
         )
 
     def reload_seen(self):
@@ -621,15 +625,29 @@ class Reader(QMainWindow):
     def update_seen_actions(self):
         count = len(self.seen.selectedItems())
         self.resume.setEnabled(count == 1)
-        self.remove_seen.setEnabled(count > 0)
 
     def resume_seen(self):
         selected = self.seen.selectedItems()
         if len(selected) == 1:
             self.open_book(selected[0].data(0, Qt.UserRole))
 
-    def remove_selected_seen(self):
-        self.catalog.hide_recent(item.data(0, Qt.UserRole) for item in self.seen.selectedItems())
+    def seen_menu(self, point):
+        item = self.seen.itemAt(point)
+        if item is None:
+            return
+        if not item.isSelected():
+            self.seen.clearSelection()
+            self.seen.setCurrentItem(item)
+        paths = [row.data(0, Qt.UserRole) for row in self.seen.selectedItems()]
+        menu = QMenu(self)
+        menu.addAction("Quitar de vistos", lambda: self.remove_from_seen(paths))
+        menu.addSeparator()
+        self.collection.fill_actions(menu, paths)
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(self.seen.viewport().mapToGlobal(point))
+
+    def remove_from_seen(self, paths):
+        self.catalog.hide_recent(paths)
         self.reload_seen()
 
     def clear_history(self):

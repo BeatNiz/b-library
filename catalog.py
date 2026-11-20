@@ -112,15 +112,28 @@ class Catalog:
         return [p for p, in self.db.execute("SELECT path FROM library_files WHERE favorite=1")]
 
     def forget(self, paths):
-        paths = list(paths)
         with self.db:
-            self.db.executemany(
-                "UPDATE recent SET used=NULL WHERE path=? COLLATE NOCASE",
-                ((str(p),) for p in paths),
-            )
-            self.db.executemany(
-                "DELETE FROM library_files WHERE path=?", ((str(p),) for p in paths)
-            )
+            self._forget(list(paths))
+
+    def _forget(self, paths):
+        self.db.executemany(
+            "UPDATE recent SET used=NULL WHERE path=? COLLATE NOCASE", ((str(p),) for p in paths)
+        )
+        self.db.executemany("DELETE FROM library_files WHERE path=?", ((str(p),) for p in paths))
+
+    def recycle(self, path, move_to_trash):
+        path = Path(path)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if not self.db.execute(
+                "SELECT 1 FROM library_files WHERE path=?", (str(path),)
+            ).fetchone():
+                raise ValueError("El archivo ya no está en la colección.")
+            if not path.is_absolute() or path.suffix.lower() not in FORMATS or not path.is_file():
+                raise ValueError("No se encuentra el archivo original.")
+            self._forget([path])
+            # Roll back the library changes if the shell refuses to recycle the file.
+            move_to_trash(path)
 
     def files(self):
         return self.db.execute(

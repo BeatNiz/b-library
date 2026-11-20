@@ -4,6 +4,7 @@ from math import cos, sin, pi
 
 from PySide6.QtCore import (
     QEvent,
+    QFile,
     QModelIndex,
     QPersistentModelIndex,
     QPointF,
@@ -383,13 +384,6 @@ class Collection(QWidget):
         self.heading.setMinimumWidth(25)
         self.heading.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         bar.addWidget(self.heading, 1)
-        self.manage = QPushButton("Gestionar")
-        ButtonGlyph(self.manage, "manage")
-        self.manage.setToolTip("Selecciona uno o más títulos para gestionarlos")
-        self.actions = QMenu(self.manage)
-        self.actions.aboutToShow.connect(lambda: self.fill_actions(self.actions))
-        self.manage.setMenu(self.actions)
-        bar.addWidget(self.manage)
         self.view = QComboBox()
         self.view.setAccessibleName("Vista de la colección")
         for name, symbol in zip(VIEWS, ("list", "details", "grid", "grid", "grid")):
@@ -424,7 +418,6 @@ class Collection(QWidget):
                 lambda idx: self.opened.emit(self.model.item(idx.row(), 0).data())
             )
             self.stack.addWidget(widget)
-            widget.selectionModel().selectionChanged.connect(self.sync_selection)
         self.empty = QLabel()
         self.empty.setAlignment(Qt.AlignCenter)
         self.empty.setWordWrap(True)
@@ -509,7 +502,6 @@ class Collection(QWidget):
             if self.favorites
             else "Importa archivos o una carpeta para añadir títulos aquí."
         )
-        self.manage.setEnabled(False)
         self.status.setText(f"{len(rows)} {'título' if len(rows)==1 else 'títulos'}")
         self.set_view()
 
@@ -524,7 +516,6 @@ class Collection(QWidget):
         self.icons.setIconSize(QSize(20, 20))
         self.icons.preferred_grid = CARD_SIZES[index - 2] if index >= 2 else QSize()
         self.icons.fit_grid()
-        self.sync_selection()
         self.timer.start(20)
 
     def load_cover(self):
@@ -570,9 +561,6 @@ class Collection(QWidget):
         super().showEvent(event)
         self.timer.start(50)
 
-    def sync_selection(self, *_):
-        self.manage.setEnabled(bool(self.selected()))
-
     def selected(self):
         view = self.stack.currentWidget()
         if view not in (self.icons, self.details):
@@ -590,12 +578,14 @@ class Collection(QWidget):
         if not view.selectionModel().isSelected(index):
             view.setCurrentIndex(index)
         menu = QMenu(self)
-        self.fill_actions(menu)
-        menu.exec(view.viewport().mapToGlobal(point))
+        self.fill_actions(menu, self.selected())
+        menu.aboutToHide.connect(menu.deleteLater)
+        menu.popup(view.viewport().mapToGlobal(point))
 
-    def fill_actions(self, menu):
-        menu.clear()
-        paths = self.selected()
+    def fill_actions(self, menu, paths):
+        if len(paths) == 1:
+            menu.addAction(glyph("open"), "Abrir", lambda: self.opened.emit(paths[0]))
+            menu.addSeparator()
         selected = set(paths)
         members = set(self.catalog.favorites())
         for enabled, verb in ((True, "Añadir a"), (False, "Quitar de")):
@@ -605,8 +595,10 @@ class Collection(QWidget):
                 lambda checked=False, value=enabled: self.change_favorites(paths, value)
             )
         menu.addSeparator()
-        menu.addAction("Agrupar en…", self.group_files).setEnabled(bool(paths))
-        menu.addAction("Quitar acceso de la biblioteca…", self.forget).setEnabled(bool(paths))
+        menu.addAction(glyph("folder"), "Agrupar en…", lambda: self.group_files(paths))
+        menu.addAction(glyph("remove"), "Dejar de gestionar…", lambda: self.forget(paths))
+        menu.addSeparator()
+        menu.addAction(glyph("delete"), "Borrar del dispositivo…", lambda: self.trash_files(paths))
 
     def toggle_star(self, index, delegate):
         enabled = not index.data(FAVORITE)
@@ -688,8 +680,7 @@ class Collection(QWidget):
             QMessageBox.warning(self, "Carpeta virtual", str(exc))
         self.reload()
 
-    def group_files(self):
-        paths = self.selected()
+    def group_files(self, paths):
         if not paths:
             QMessageBox.information(self, "Agrupar accesos", "Selecciona uno o más archivos.")
             return
@@ -704,19 +695,63 @@ class Collection(QWidget):
                 self.group = answer[1:]
             self.reload()
 
-    def forget(self):
-        paths = self.selected()
-        if (
-            paths
-            and QMessageBox.question(
-                self,
-                "Quitar accesos",
-                f"¿Quitar {len(paths)} accesos de la biblioteca? Los archivos y marcadores se conservan.",
+    def confirm_removal(self, paths, *, recycle):
+        if not paths:
+            return False
+        target = Path(paths[0]).name if len(paths) == 1 else f"{len(paths)} archivos"
+        box = QMessageBox(self)
+        box.setTextFormat(Qt.PlainText)
+        box.setWindowTitle("Borrar del dispositivo" if recycle else "Dejar de gestionar")
+        box.setIcon(QMessageBox.Warning if recycle else QMessageBox.Question)
+        if recycle:
+            box.setText(f"¿Enviar {target} a la Papelera de reciclaje?")
+            box.setInformativeText(
+                "Se moverán los archivos originales y se retirarán sus accesos de B-Reader."
             )
-            == QMessageBox.Yes
-        ):
+        else:
+            box.setText(f"¿Dejar de gestionar {target}?")
+            box.setInformativeText(
+                "Se retirarán los accesos de la colección. Los archivos seguirán en su ubicación."
+            )
+        box.setDetailedText("\n".join(map(str, paths)))
+        confirm = box.addButton(
+            "Enviar a la Papelera" if recycle else "Dejar de gestionar", QMessageBox.DestructiveRole
+        )
+        cancel = box.addButton("Cancelar", QMessageBox.RejectRole)
+        box.setDefaultButton(cancel)
+        box.setEscapeButton(cancel)
+        box.exec()
+        return box.clickedButton() is confirm
+
+    def forget(self, paths):
+        if self.confirm_removal(paths, recycle=False):
             self.catalog.forget(paths)
             self.changed.emit()
+
+    @staticmethod
+    def move_to_trash(path):
+        file = QFile(str(path))
+        if not file.moveToTrash():
+            raise OSError(file.errorString())
+
+    def trash_files(self, paths):
+        if not self.confirm_removal(paths, recycle=True):
+            return
+        failures = []
+        for path in paths:
+            try:
+                self.catalog.recycle(path, self.move_to_trash)
+            except (OSError, ValueError, sqlite3.Error) as exc:
+                failures.append(f"{path} — {exc}")
+        self.changed.emit()
+        moved = len(paths) - len(failures)
+        self.status.setText(f"Archivos enviados a la Papelera: {moved}.")
+        if failures:
+            QMessageBox.warning(
+                self,
+                "No se pudo completar el envío a la Papelera",
+                f"Archivos enviados: {moved} de {len(paths)}.\n\n" + "\n".join(failures),
+            )
 
     def import_files(self):
         paths, _ = QFileDialog.getOpenFileNames(
