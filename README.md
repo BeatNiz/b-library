@@ -28,6 +28,8 @@ En **Mi colección** y **Favoritos**, escribe parte del título y combina el bus
 
 Haz clic derecho en una carpeta virtual y activa **Tratar como serie**. Los títulos de esa carpeta se ordenan por número de tomo. **Ordenar tomos…** permite arrastrar números especiales a su posición. Al llegar a la última página o al último pliego aparece **Leer el siguiente** si queda otro tomo en la serie.
 
+Debajo de la estrella, pulsa el icono de libro para marcar el título como leído. Un libro con marca verde indica **Terminado**. Al pulsarlo de nuevo vuelve a **Sin empezar** y a la primera página.
+
 Cada título muestra **Sin empezar**, **En lectura** o **Terminado**. La apertura y la última página actualizan el estado automáticamente. También puedes modificarlo para varios títulos desde el menú de clic derecho. Marcar como **Sin empezar** devuelve el punto de lectura a la primera página.
 
 ## Recuperar archivos y respaldar la biblioteca

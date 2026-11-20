@@ -98,6 +98,7 @@ class CoverView(QListView):
 
 class CoverDelegate(QStyledItemDelegate):
     toggle_requested = Signal(QModelIndex)
+    read_requested = Signal(QModelIndex)
     settled = Signal(QModelIndex)
 
     def __init__(self, view):
@@ -112,9 +113,25 @@ class CoverDelegate(QStyledItemDelegate):
 
     def star_rect(self, rect):
         if self.cards():
-            return QRect(rect.right() - 42, rect.top() + 12, 30, 30)
-        side = min(26, rect.height())
-        return QRect(rect.right() - side - 3, rect.center().y() - side // 2, side, side)
+            card = rect.adjusted(5, 5, -5, -5)
+            compact = card.height() < 152
+            side = 22 if compact else 30
+            right = (
+                card.left() + 5 + card.width() // 3
+                if compact and card.width() >= 150
+                else card.right() - 5
+            )
+            return QRect(right - side, card.top() + 4, side, side)
+        side = min(24, (rect.height() - 4) // 2)
+        return QRect(rect.right() - side - 3, rect.center().y() - side, side, side)
+
+    def read_rect(self, rect):
+        star = self.star_rect(rect)
+        return star.translated(0, star.height() + 2)
+
+    @staticmethod
+    def is_read(index):
+        return index.siblingAtColumn(3).data() == STATES[2]
 
     def eventFilter(self, obj, event):
         kind = event.type()
@@ -128,17 +145,25 @@ class CoverDelegate(QStyledItemDelegate):
             return False
         point = event.pos() if kind == QEvent.ToolTip else event.position().toPoint()
         index = self.view.indexAt(point)
-        hit = (
-            index.isValid()
-            and index.column() == 0
-            and self.star_rect(self.view.visualRect(index)).contains(point)
-        )
+        control = None
+        if index.isValid() and index.column() == 0:
+            rect = self.view.visualRect(index)
+            if self.star_rect(rect).contains(point):
+                control = "favorite"
+            elif self.read_rect(rect).contains(point):
+                control = "read"
+        hit = control is not None
         if kind == QEvent.ToolTip:
-            if hit:
+            if control == "favorite":
                 text = "Quitar de Favoritos" if index.data(FAVORITE) else "Añadir a Favoritos"
-                QToolTip.showText(
-                    event.globalPos(), text, obj, self.star_rect(self.view.visualRect(index))
+                QToolTip.showText(event.globalPos(), text, obj, self.star_rect(rect))
+            elif control == "read":
+                text = (
+                    "Marcar como no leído (volver a la primera página)"
+                    if self.is_read(index)
+                    else "Marcar como leído"
                 )
+                QToolTip.showText(event.globalPos(), text, obj, self.read_rect(rect))
             return hit
         if kind == QEvent.MouseMove:
             obj.setCursor(Qt.PointingHandCursor if hit else Qt.ArrowCursor)
@@ -146,12 +171,13 @@ class CoverDelegate(QStyledItemDelegate):
         if event.button() != Qt.LeftButton:
             return False
         if kind in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
-            self.pressed = QPersistentModelIndex(index) if hit else None
+            self.pressed = (QPersistentModelIndex(index), control) if hit else None
             return hit
         if self.pressed is not None:
             pressed, self.pressed = self.pressed, None
-            if hit and pressed == index:
-                self.toggle_requested.emit(index)
+            if hit and pressed == (index, control):
+                signal = self.read_requested if control == "read" else self.toggle_requested
+                signal.emit(index)
             return True
         return False
 
@@ -222,11 +248,26 @@ class CoverDelegate(QStyledItemDelegate):
         painter.drawPath(star)
         painter.restore()
 
+    def paint_controls(self, painter, rect, index):
+        self.paint_star(painter, rect, index)
+        area = self.read_rect(rect)
+        checked = self.is_read(index)
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#90d8c2") if checked else QColor(17, 22, 29, 228))
+        painter.drawEllipse(QRectF(area).adjusted(1, 1, -1, -1))
+        inset = max(3, area.width() // 6)
+        glyph("book-read" if checked else "spread", "ink" if checked else "idle").paint(
+            painter, area.adjusted(inset, inset, -inset, -inset)
+        )
+        painter.restore()
+
     def sizeHint(self, option, index):
         if self.cards():
             return self.view.gridSize()
         size = super().sizeHint(option, index)
-        size.setHeight(max(28, size.height()))
+        size.setHeight(max(52, size.height()))
         return size
 
     def paint(self, painter, option, index):
@@ -234,7 +275,7 @@ class CoverDelegate(QStyledItemDelegate):
             text_option = QStyleOptionViewItem(option)
             text_option.rect.adjust(0, 0, -32, 0)
             super().paint(painter, text_option, index)
-            self.paint_star(painter, option.rect, index)
+            self.paint_controls(painter, option.rect, index)
             return
         painter.save()
         painter.setRenderHint(QPainter.Antialiasing)
@@ -269,7 +310,7 @@ class CoverDelegate(QStyledItemDelegate):
             painter.drawEllipse(badge)
             glyph("check", "ink").paint(painter, badge.adjusted(2, 2, -2, -2))
 
-        self.paint_star(painter, option.rect, index)
+        self.paint_controls(painter, option.rect, index)
         text_box = card.adjusted(9, 0, -9, 0)
         if side_by_side:
             text_box.setLeft(well.right() + 5)
@@ -349,6 +390,7 @@ class MoveJob(QThread):
 
 
 class Collection(QWidget):
+    reading_changed = Signal()
     opened = Signal(str)
     changed = Signal()
 
@@ -443,6 +485,7 @@ class Collection(QWidget):
             delegate = CoverDelegate(view)
             view.setItemDelegateForColumn(0, delegate)
             delegate.toggle_requested.connect(lambda index, d=delegate: self.toggle_star(index, d))
+            delegate.read_requested.connect(self.toggle_read)
             delegate.settled.connect(self.favorite_settled)
         self.icons.setResizeMode(QListView.Adjust)
         self.icons.setMovement(QListView.Static)
@@ -747,13 +790,28 @@ class Collection(QWidget):
         self.model.setData(index, enabled, FAVORITE)
         delegate.animate(index, enabled)
 
+    def toggle_read(self, index):
+        state = 0 if CoverDelegate.is_read(index) else 2
+        item = self.model.itemFromIndex(index)
+        self.catalog.set_state([item.data()], state)
+        if state == 0 and item.data(LAST_PAGE) is not None:
+            item.setData(0, LAST_PAGE)
+        self.model.setData(index.siblingAtColumn(3), STATES[state])
+        self.model.dataChanged.emit(index, index)
+        if self.state_filter.currentIndex() not in (0, state + 1):
+            self.remove_visible_row(index)
+        self.reading_changed.emit()
+
     def favorite_settled(self, index):
         if (self.favorites or self.only_favorites.isChecked()) and not index.data(FAVORITE):
-            self.model.removeRow(index.row())
-            count = self.model.rowCount()
-            self.status.setText(f"{count} {'título' if count == 1 else 'títulos'}")
-            if not count:
-                self.stack.setCurrentWidget(self.empty)
+            self.remove_visible_row(index)
+
+    def remove_visible_row(self, index):
+        self.model.removeRow(index.row())
+        count = self.model.rowCount()
+        self.status.setText(f"{count} {'título' if count == 1 else 'títulos'}")
+        if not count:
+            self.stack.setCurrentWidget(self.empty)
 
     def new_folder(self):
         name, ok = QInputDialog.getText(self, "Nueva carpeta virtual", "Nombre de la carpeta")

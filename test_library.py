@@ -300,6 +300,56 @@ class LibraryTests(unittest.TestCase):
                 w.tabs.setCurrentWidget(c)
                 self.assertFalse(c.model.index(0, 0).data(FAVORITE))
 
+    def test_read_badge_in_each_view_and_filtered_favorites(self):
+        w = self.window
+        a, b = [self.root / name for name in ("A.cbz", "B.cbz")]
+        for path in (a, b):
+            path.touch()
+        w.catalog.add([a, b])
+        w.catalog.set_favorite([a], True)
+        with w.db:
+            w.db.execute("INSERT INTO recent VALUES(?,5,100)", (str(a),))
+        w.catalog.set_state([a], 1)
+        w.home()
+        w.show()
+        c = w.collection
+        for mode in range(5):
+            with self.subTest(mode=mode):
+                c.view.setCurrentIndex(mode)
+                self.app.processEvents()
+                view = c.stack.currentWidget()
+                idx = c.model.index(0, 0)
+                view.setCurrentIndex(c.model.index(1, 0))
+                delegate = view.itemDelegateForIndex(idx)
+                rect = view.visualRect(idx)
+                target = delegate.read_rect(rect)
+                self.assertGreater(target.top(), delegate.star_rect(rect).bottom())
+                self.assertTrue(rect.contains(target))
+                for expected in (2, 0):
+                    QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=target.center())
+                    self.assertEqual(
+                        w.db.execute(
+                            "SELECT read_state FROM library_files WHERE path=?", (str(a),)
+                        ).fetchone(),
+                        (expected,),
+                    )
+                    self.assertEqual(delegate.is_read(idx), expected == 2)
+                    self.assertEqual(c.selected(), [str(b)])
+                    self.assertIsNone(w.book)
+                    self.assertEqual(w.catalog.favorites(), [str(a)])
+        self.assertEqual(w.catalog.recents(), [(str(a), 0)])
+        w.tabs.setCurrentWidget(w.favorites)
+        fav = w.favorites
+        fav.state_filter.setCurrentText("Sin empezar")
+        self.app.processEvents()
+        idx = fav.model.index(0, 0)
+        view = fav.stack.currentWidget()
+        target = view.itemDelegateForIndex(idx).read_rect(view.visualRect(idx))
+        QTest.mouseClick(view.viewport(), Qt.LeftButton, pos=target.center())
+        self.assertEqual(fav.model.rowCount(), 0)
+        fav.state_filter.setCurrentText("Terminado")
+        self.assertEqual(fav.model.item(0).data(), str(a))
+
     def trigger_popup(self, text):
         menu = self.app.activePopupWidget()
         self.assertIsInstance(menu, QMenu)
