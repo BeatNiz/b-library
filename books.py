@@ -1,0 +1,88 @@
+import math
+import os
+import re
+import shutil
+import sys
+import zipfile
+from pathlib import Path
+
+import pypdfium2 as pdfium
+import rarfile
+from PIL import Image, ImageOps
+
+IMAGE_TYPES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
+MAX_ENTRY = 128 * 1024 * 1024
+
+
+def find_unrar():
+    candidates = [
+        Path(getattr(sys, "_MEIPASS", ".")) / "UnRAR.exe",
+        Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "WinRAR/UnRAR.exe",
+    ]
+    return next((str(p.resolve()) for p in candidates if p.is_file()), shutil.which("unrar"))
+
+
+def natural_key(entry):
+    return [int(s) if s.isdigit() else s for s in re.split(r"(\d+)", entry.filename.casefold())]
+
+
+class Book:
+    def __init__(self, path):
+        self.path = Path(path).resolve()
+        self.pdf = self.path.suffix.lower() == ".pdf"
+        if self.pdf:
+            self.source = pdfium.PdfDocument(self.path)
+        elif self.path.suffix.lower() == ".cbz":
+            self.source = zipfile.ZipFile(self.path)
+        elif self.path.suffix.lower() == ".cbr":
+            if tool := find_unrar():
+                rarfile.UNRAR_TOOL = tool
+            self.source = rarfile.RarFile(self.path)
+        else:
+            raise ValueError("Selecciona un PDF, CBR o CBZ.")
+        try:
+            if self.pdf:
+                self.count = len(self.source)
+            else:
+                self.entries = sorted(
+                    (e for e in self.source.infolist()
+                     if Path(e.filename).suffix.lower() in IMAGE_TYPES
+                     and "__MACOSX" not in Path(e.filename).parts
+                     and not Path(e.filename).name.startswith("._")),
+                    key=natural_key,
+                )
+                self.count = len(self.entries)
+            if not self.count:
+                raise ValueError("El archivo no contiene páginas compatibles.")
+        except Exception:
+            self.close()
+            raise
+
+    def render(self, index, width, height, fit_width, zoom):
+        def scale(w, h):
+            fit = width / w if fit_width else min(width / w, height / h)
+            return min(fit * zoom, math.sqrt(12_000_000 / (w * h)), 16000 / max(w, h))
+
+        if self.pdf:
+            page = self.source[index]
+            try:
+                bitmap = page.render(scale=scale(*page.get_size()))
+                try:
+                    return bitmap.to_pil().copy()
+                finally:
+                    bitmap.close()
+            finally:
+                page.close()
+        entry = self.entries[index]
+        if entry.file_size > MAX_ENTRY:
+            raise ValueError("La imagen supera el límite de 128 MB.")
+        with self.source.open(entry) as stream, Image.open(stream) as original:
+            if original.width * original.height > 80_000_000:
+                raise ValueError("La resolución de esta imagen es demasiado grande.")
+            image = ImageOps.exif_transpose(original).convert("RGB")
+        factor = scale(*image.size)
+        return image.resize(tuple(max(1, round(v * factor)) for v in image.size),
+                            Image.Resampling.LANCZOS)
+
+    def close(self):
+        self.source.close()

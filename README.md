@@ -1,0 +1,35 @@
+# B-Reader
+
+Lector de PDF y cómics CBR/CBZ para Windows. Abre el ejecutable y arrastra un libro a la ventana, o pulsa **Abrir…**. El menú **Recientes** recupera las últimas diez lecturas. Cada archivo conserva su página al volver a abrirlo desde la misma ubicación.
+
+## Controles
+
+| Acción | Control |
+| --- | --- |
+| Abrir un libro | Ctrl+O |
+| Página anterior o siguiente | ← / → o Re Pág / Av Pág |
+| Primera o última página | Inicio / Fin |
+| Ir a una página | Clic en el contador o Ctrl+G |
+| Ampliar o reducir | + / − o Ctrl+rueda |
+| Leer viñetas a todo lo ancho | Ajustar al ancho |
+| Entrar o salir de pantalla completa | F11 (Esc para salir) |
+
+El zoom se aplica sobre el ajuste elegido. En los cómics se ordenan las imágenes por nombre y número para que la página 2 aparezca antes que la 10. Admite JPEG, PNG, WebP, BMP, TIFF y GIF. El historial se guarda en `%LOCALAPPDATA%\B-Reader`.
+
+## Generar el ejecutable
+
+En Windows x64 con Python 3.13 (incluidos Tcl/Tk) y UnRAR de RARLAB, ejecuta desde esta carpeta con PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1
+```
+
+El script crea un entorno local, instala las versiones de `requirements.txt` y genera **dist\B-Reader.exe**. Busca UnRAR en la instalación estándar de WinRAR. Para otra ubicación, agrega `-Unrar "D:\Herramientas\UnRAR.exe"` al comando. El ejecutable incluye Python, PDFium y UnRAR para poder copiarlo a otro equipo Windows x64.
+
+Para ejecutar desde el código después de compilar:
+
+```powershell
+.\.venv\Scripts\python.exe reader.py
+```
+
+PDFium renderiza los PDF. Pillow procesa las imágenes. El soporte CBR usa rarfile y el descompresor UnRAR de RARLAB. [UnRAR para Windows](https://www.rarlab.com/rar_add.htm) · [Condiciones de RARLAB](https://www.rarlab.com/license.htm).
