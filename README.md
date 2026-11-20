@@ -34,6 +34,10 @@ Debajo de la estrella, pulsa el icono de libro para marcar el título como leíd
 
 Cada título muestra **Sin empezar**, **En lectura** o **Terminado**. La apertura y la última página actualizan el estado automáticamente. También puedes modificarlo para varios títulos desde el menú de clic derecho. Marcar como **Sin empezar** devuelve el punto de lectura a la primera página.
 
+## Exportar un listado
+
+En **Importar / Exportar → Exportar listado…** puedes guardar toda la colección como texto UTF-8. Los archivos que están en la raíz aparecen primero. Después aparecen las carpetas y sus subcarpetas con los archivos correspondientes sangrados. Elige **Solo nombres de archivo**, **Ficha bibliográfica completa** o **Elegir campos…** para incluir datos concretos, como editorial, tomo o página leída. Revisa la vista previa y pulsa **Exportar…** para elegir el destino del archivo `.txt`.
+
 ## Recuperar archivos y respaldar la biblioteca
 
 Si moviste o renombraste un libro en Windows, abre su acceso o haz clic derecho y elige **Localizar archivo…**. Al seleccionar el original en su nueva ubicación, se actualizan los accesos, marcadores, historial y preferencias de lectura.

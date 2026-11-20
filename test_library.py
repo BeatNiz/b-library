@@ -27,6 +27,13 @@ from PySide6.QtWidgets import (
 
 from reader import Reader, library_database
 from PIL import Image
+from listing_export import (
+    LIST_FIELDS,
+    ListingDialog,
+    collection_records,
+    listing_lines,
+    save_listing,
+)
 from library_backup import export_library, read_backup, match_locations, restore_library
 
 
@@ -231,6 +238,90 @@ class LibraryTests(unittest.TestCase):
         dialog.accept()
         self.assertEqual(w.catalog.bibliography(book)[1:], (0, 0))
         self.assertEqual(w.catalog.recents(), [(str(book), 0)])
+
+    def test_export_collection_from_toolbar_with_selected_fields(self):
+        w = self.window
+        shelf = w.catalog.add_shelf("", "Órbita")
+        extras = w.catalog.add_shelf(shelf, "Extras")
+        w.catalog.set_series(shelf, True)
+        root, one, two, extra = [
+            self.root / name for name in ("Sol.pdf", "Tomo 1.cbz", "Tomo 2.cbz", "Epílogo.cbr")
+        ]
+        for book, folder in ((root, ""), (one, shelf), (two, shelf), (extra, extras)):
+            book.touch()
+            w.catalog.add([book], folder)
+        w.catalog.order_volumes(shelf, [str(two), str(one)])
+        fields, _, _ = w.catalog.bibliography(extra)
+        fields.update(
+            title="El final", publisher="Ediciones Luna", notes="Nota privada\nSegunda línea"
+        )
+        w.catalog.save_bibliography(extra, fields, 1, 5)
+        extra.unlink()
+        expected = [
+            "Sol.pdf",
+            "Órbita/",
+            "    Tomo 2.cbz",
+            "    Tomo 1.cbz",
+            "    Extras/",
+            "        Epílogo.cbr",
+        ]
+        output = self.root / "Colección.txt"
+        w.collection.title_query.setText("Sin coincidencias")
+        action = next(a for a in w.transfer.menu().actions() if a.text() == "Exportar listado…")
+
+        def operate(dialog):
+            self.assertEqual(dialog.preview.toPlainText().splitlines(), expected)
+            dialog.mode.setCurrentIndex(1)
+            complete = dialog.preview.toPlainText()
+            for label in LIST_FIELDS.values():
+                self.assertIn(f"{label}: ", complete)
+            self.assertIn("Notas: Nota privada\n                Segunda línea", complete)
+            self.assertIn("Leído hasta la página: 5", complete)
+            dialog.mode.setCurrentIndex(2)
+            for key, check in dialog.checks.items():
+                check.setChecked(key in ("title", "publisher", "page"))
+            preview = dialog.preview.toPlainText()
+            self.assertIn("            Título: El final", preview)
+            self.assertIn("            Editorial: Ediciones Luna", preview)
+            self.assertNotIn("Nota privada", preview)
+            self.assertNotIn("Autoría", preview)
+            with patch.object(QFileDialog, "exec", return_value=QDialog.Rejected):
+                dialog.export()
+            self.assertFalse(output.exists())
+            with patch.object(QFileDialog, "exec", return_value=QDialog.Accepted), patch.object(
+                QFileDialog, "selectedFiles", return_value=[str(output)]
+            ):
+                dialog.export()
+            self.assertEqual(output.read_text("utf8"), preview + "\n")
+            return dialog.result()
+
+        with patch.object(ListingDialog, "exec", operate):
+            action.trigger()
+        self.assertEqual(w.collection.status.text(), "Listado exportado.")
+
+    def test_listing_empty_and_long_preview(self):
+        records = collection_records(self.window.db)
+        dlg = ListingDialog(records)
+        self.assertFalse(
+            next(b for b in dlg.findChildren(QPushButton) if b.text() == "Exportar…").isEnabled()
+        )
+        book = self.root / "Gran libro.pdf"
+        book.touch()
+        catalog = self.window.catalog
+        catalog.add([book])
+        fields, _, _ = catalog.bibliography(book)
+        fields["notes"] = "Á" * 18000 + "Última nota"
+        catalog.save_bibliography(book, fields, 2, 0)
+        records = collection_records(self.window.db)
+        dlg = ListingDialog(records)
+        dlg.mode.setCurrentIndex(1)
+        self.assertIn("Vista previa parcial", dlg.preview.toPlainText())
+        path = self.root / "listado.txt"
+        save_listing(path, listing_lines(records, dlg.selected_fields()))
+        self.assertIn("Última nota", path.read_text("utf8"))
+        with self.assertRaises(ValueError):
+            save_listing(book, iter(["texto"]))
+        self.assertEqual(book.read_bytes(), b"")
 
     def test_bibliography_backup_versions(self):
         w = self.window

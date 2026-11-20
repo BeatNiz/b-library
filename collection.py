@@ -70,6 +70,7 @@ from theme import ButtonGlyph, glyph
 from books import Book
 from bibliography_dialog import BibliographyDialog
 from catalog import Catalog, FORMATS, STATES, folder_name, matches_title, search_terms, volume_key
+from listing_export import ListingDialog, collection_records
 from library_backup import export_library, read_backup, match_locations, restore_library
 
 VIEWS = ("Lista", "Detalles", "Íconos grandes", "Íconos medianos", "Íconos pequeños")
@@ -531,9 +532,20 @@ class Collection(QWidget):
         menu.addSeparator()
         menu.addAction("Centralizar en…", self.centralize)
         menu.addSeparator()
+        menu.addAction("Exportar listado…", self.export_listing)
         menu.addAction("Guardar copia de seguridad…", self.export_backup)
         menu.addAction("Restaurar copia de seguridad…", self.restore_backup)
         return menu
+
+    def export_listing(self):
+        try:
+            dialog = ListingDialog(collection_records(self.catalog.db), self)
+        except sqlite3.Error as exc:
+            QMessageBox.warning(self, "No se pudo leer la colección", str(exc))
+            return
+        if dialog.exec() == QDialog.Accepted:
+            self.status.setText("Listado exportado.")
+        dialog.deleteLater()
 
     def export_backup(self):
         dest, _ = QFileDialog.getSaveFileName(
