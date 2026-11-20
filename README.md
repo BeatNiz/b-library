@@ -7,6 +7,7 @@ Lector de PDF y cómics CBR/CBZ para Windows. Abre el ejecutable y arrastra un l
 | Acción | Control |
 | --- | --- |
 | Mostrar u ocultar miniaturas | Miniaturas o T |
+| Activar o desactivar lectura de derecha a izquierda | Manga o M |
 | Alternar página individual y doble | Doble página o D |
 | Abrir un libro | Ctrl+O |
 | Página anterior o siguiente | ← / → o Re Pág / Av Pág |
@@ -17,6 +18,8 @@ Lector de PDF y cómics CBR/CBZ para Windows. Abre el ejecutable y arrastra un l
 | Entrar o salir de pantalla completa | F11 (Esc para salir) |
 
 En doble página, la portada se muestra sola y luego se agrupan las páginas 2–3, 4–5 y así sucesivamente, de izquierda a derecha. Usa las flechas para pasar al siguiente par o selecciona una miniatura para saltar directamente. Si sobra una página al final, aparece centrada.
+
+Con **Manga** activo, ← avanza y → retrocede. En doble página, la página 2 queda a la derecha de la 3. Av Pág siempre avanza y Re Pág siempre retrocede. El lector recuerda por archivo el sentido de lectura, la vista individual o doble y la última página. Los archivos sin preferencias guardadas se abren en página individual, de izquierda a derecha.
 
 El indicador ámbar muestra el avance por el libro. F11 oculta la cabecera para dejar más espacio a la página. Una caché de hasta ocho vistas y 64 MiB por libro agiliza el regreso a páginas ya renderizadas.
 

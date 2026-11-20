@@ -30,7 +30,9 @@ class Reader(TkinterDnD.Tk):
         self.option_add("*Font", ("Segoe UI", 10))
         self.book = None
         self.index = 0
+        self.manga = False
         self.double = False
+        self.reset_view = False
         self.show_thumbs = False
         self.thumb_job = None
         self.thumb_images = {}
@@ -41,6 +43,8 @@ class Reader(TkinterDnD.Tk):
         data.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(data / "lecturas.sqlite3")
         self.db.execute("CREATE TABLE IF NOT EXISTS recent(path TEXT PRIMARY KEY, page INTEGER, used INTEGER)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS reading_modes("
+                        "path TEXT PRIMARY KEY, manga INTEGER NOT NULL, spread INTEGER NOT NULL)")
         self.iconbitmap(str(ASSETS / "reader.ico"))
         with Image.open(ASSETS / "mark.png") as mark:
             self.mark = ImageTk.PhotoImage(mark.resize((34, 34), Image.Resampling.LANCZOS))
@@ -63,11 +67,11 @@ class Reader(TkinterDnD.Tk):
         self.progress = tk.Canvas(bottom, bg=SURFACE, height=2, highlightthickness=0)
         self.progress.pack(side="bottom", fill="x", pady=(5, 0))
         self.progress.bind("<Configure>", lambda _: self.update_progress())
-        self.prev = self.button(bottom, "‹ Anterior", lambda: self.turn(-1))
+        self.left_button = self.button(bottom, "‹ Anterior", lambda: self.turn_horizontal(-1))
         self.page_text = tk.StringVar(value="—")
         self.page_button = self.button(bottom, "", self.jump)
         self.page_button.configure(textvariable=self.page_text)
-        self.next = self.button(bottom, "Siguiente ›", lambda: self.turn(1))
+        self.right_button = self.button(bottom, "Siguiente ›", lambda: self.turn_horizontal(1))
         self.mode = self.button(bottom, "Ajustar al ancho", self.toggle_fit, side="right")
         self.button(bottom, "+", lambda: self.magnify(1.25), side="right")
         self.percent = self.label(bottom, "100 %")
@@ -81,6 +85,7 @@ class Reader(TkinterDnD.Tk):
         tools.grid(row=0, column=0, columnspan=3, sticky="ew")
         self.thumbs_button = self.button(tools, "Miniaturas", self.toggle_thumbs)
         self.double_button = self.button(tools, "Doble página", self.toggle_double)
+        self.manga_button = self.button(tools, "Manga", self.toggle_manga)
         self.rail = tk.Frame(body, bg=PANEL)
         self.thumbs = tk.Canvas(self.rail, width=116, bg=PANEL, highlightthickness=0,
                                 yscrollincrement=12, cursor="hand2")
@@ -124,11 +129,11 @@ class Reader(TkinterDnD.Tk):
         self.show_home()
         self.drop_target_register(DND_FILES)
         self.dnd_bind("<<Drop>>", self.drop)
-        keys = {"<Control-o>": self.pick, "<Right>": lambda: self.turn(1),
-                "<Left>": lambda: self.turn(-1), "<Next>": lambda: self.turn(1),
+        keys = {"<Control-o>": self.pick, "<Right>": lambda: self.turn_horizontal(1),
+                "<Left>": lambda: self.turn_horizontal(-1), "<Next>": lambda: self.turn(1),
                 "<Prior>": lambda: self.turn(-1), "<Home>": lambda: self.go(0),
                 "<End>": lambda: self.go(self.book.count - 1) if self.book else None,
-                "<Key-d>": self.toggle_double, "<Key-t>": self.toggle_thumbs, "<Control-g>": self.jump, "<F11>": self.fullscreen,
+                "<Key-m>": self.toggle_manga, "<Key-d>": self.toggle_double, "<Key-t>": self.toggle_thumbs, "<Control-g>": self.jump, "<F11>": self.fullscreen,
                 "<Escape>": lambda: self.set_fullscreen(False)}
         for key, action in keys.items():
             self.bind(key, lambda event, fn=action: fn())
@@ -208,6 +213,10 @@ class Reader(TkinterDnD.Tk):
             self.book.close()
         self.clear_thumbs()
         self.book = book
+        modes = self.db.execute("SELECT manga, spread FROM reading_modes WHERE path=?",
+                                (str(book.path),)).fetchone()
+        self.manga, self.double = map(bool, modes or (0, 0))
+        self.update_mode_buttons()
         self.thumbs.configure(scrollregion=(0, 0, 116, book.count * 140))
         row = self.db.execute("SELECT page FROM recent WHERE path=?", (str(book.path),)).fetchone()
         self.index = min(max(0, row[0]), book.count - 1) if row else 0
@@ -226,6 +235,9 @@ class Reader(TkinterDnD.Tk):
         start = self.index - (self.index - 1) % 2
         return tuple(range(start, min(start + 2, self.book.count)))
 
+    def turn_horizontal(self, direction):
+        self.turn(-direction if self.manga else direction)
+
     def turn(self, direction):
         if self.book:
             pages = self.pages()
@@ -234,9 +246,25 @@ class Reader(TkinterDnD.Tk):
     def toggle_double(self):
         if self.book:
             self.double = not self.double
-            self.double_button.configure(bg=AMBER if self.double else SURFACE,
-                                         fg=PAPER if self.double else INK)
-            self.go(self.index)
+            self.save_modes()
+
+    def toggle_manga(self):
+        if self.book:
+            self.manga = not self.manga
+            self.save_modes()
+
+    def save_modes(self):
+        with self.db:
+            self.db.execute("INSERT OR REPLACE INTO reading_modes VALUES(?,?,?)",
+                            (str(self.book.path), self.manga, self.double))
+        self.update_mode_buttons()
+        self.go(self.index)
+
+    def update_mode_buttons(self):
+        for button, active in ((self.double_button, self.double), (self.manga_button, self.manga)):
+            button.configure(bg=AMBER if active else SURFACE, fg=PAPER if active else INK)
+        self.left_button.configure(text="‹ Siguiente" if self.manga else "‹ Anterior")
+        self.right_button.configure(text="Anterior ›" if self.manga else "Siguiente ›")
 
     def toggle_thumbs(self):
         if not self.book:
@@ -321,7 +349,8 @@ class Reader(TkinterDnD.Tk):
         self.progress.delete("all")
         if self.book:
             end = self.progress.winfo_width() * (self.pages()[-1] + 1) / self.book.count
-            self.progress.create_rectangle(0, 0, end, 2, fill=AMBER, outline="")
+            start, stop = (self.progress.winfo_width() - end, self.progress.winfo_width()) if self.manga else (0, end)
+            self.progress.create_rectangle(start, 0, stop, 2, fill=AMBER, outline="")
 
     def navigation(self):
         self.update_progress()
@@ -329,16 +358,16 @@ class Reader(TkinterDnD.Tk):
         pages = self.pages() if count else (0,)
         span = str(pages[0]+1) if len(pages) == 1 else f"{pages[0]+1}–{pages[-1]+1}"
         self.page_text.set(f"{span} / {count}" if count else "—")
-        self.prev.configure(state="normal" if pages[0] > 0 else "disabled")
-        self.next.configure(state="normal" if pages[-1] + 1 < count else "disabled")
+        prev, following = (self.right_button, self.left_button) if self.manga else (self.left_button, self.right_button)
+        prev.configure(state="normal" if pages[0] > 0 else "disabled")
+        following.configure(state="normal" if pages[-1] + 1 < count else "disabled")
         self.page_button.configure(state="normal" if count else "disabled")
 
     def go(self, index):
         if not self.book or not 0 <= index < self.book.count:
             return
         self.index = index
-        self.canvas.xview_moveto(0)
-        self.canvas.yview_moveto(0)
+        self.reset_view = True
         self.navigation()
         self.reveal_thumb()
         with self.db:
@@ -407,7 +436,11 @@ class Reader(TkinterDnD.Tk):
             area = max(w, content + 16), max(h, max(img.height() for img in self.photo) + 16)
             self.canvas.configure(scrollregion=(0, 0, *area))
             x = (area[0] - content) // 2
-            for img in self.photo:
+            if self.reset_view:
+                self.canvas.xview_moveto(1 if self.manga else 0)
+                self.canvas.yview_moveto(0)
+                self.reset_view = False
+            for img in reversed(self.photo) if self.manga else self.photo:
                 self.canvas.create_image(x, area[1] // 2, anchor="w", image=img)
                 x += img.width() + gap
         except Exception as exc:
