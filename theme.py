@@ -97,6 +97,15 @@ QMainWindow,QDialog,QMessageBox,QFileDialog,QWidget#body {background:#10151c;}
 QFrame#bar {background:#191f28;border:1px solid #303841;border-radius:10px;}
 QFrame#panel,QWidget#folders {background:#1a2029;border:1px solid #323b46;border-radius:9px;}
 QLabel {background:transparent;}
+QPushButton#studioTab {background:#233736;color:#a1f2da;border:1px solid #4f897d;border-radius:6px;padding:4px 18px;font-weight:bold;}
+QPushButton#studioTab:hover,QPushButton#studioTab:checked {background:#34594f;color:#e0fff4;border-color:#86dfc1;}
+QWidget#letteringStudio {background:#191924;}
+QFrame#studioHeader {background:#29283a;border:1px solid #49465e;border-left:4px solid #85dbbd;border-radius:6px;}
+QLabel#studioTitle {color:#d8ffed;font-family:'Segoe UI';font-size:15pt;font-weight:700;}
+QFrame#studioCover {background:#20212b;border:1px solid #484753;border-radius:8px;}
+QPushButton#studioStart {background:#9be3c8;color:#12251f;border-color:#9be3c8;font-weight:600;}
+QPushButton#studioStart:hover {background:#b6f3d9;}
+QWidget#letteringStudio QPushButton:checked {background:#28483f;color:#b1f1d8;border-color:#6bc4a4;}
 QLabel#brand {font-family:'Segoe UI';font-size:17pt;font-weight:700;color:#fff0d6;}
 QLabel#section {font-size:14pt;font-weight:600;color:#f3e6ce;}
 QLabel#caption {font-size:9pt;color:#b5babf;}

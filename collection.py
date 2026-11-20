@@ -428,6 +428,7 @@ class MoveJob(QThread):
 class Collection(QWidget):
     reading_changed = Signal()
     opened = Signal(str)
+    letter_requested = Signal(str)
     changed = Signal()
 
     def __init__(self, catalog, *, favorites=False):
@@ -962,6 +963,9 @@ class Collection(QWidget):
     def fill_actions(self, menu, paths):
         if len(paths) == 1:
             menu.addAction(glyph("open"), "Abrir", lambda: self.opened.emit(paths[0]))
+            menu.addAction(
+                glyph("edit"), "Abrir en HT…", lambda: self.letter_requested.emit(paths[0])
+            )
             menu.addAction(
                 glyph("edit"), "Ficha bibliográfica…", lambda: self.edit_bibliography(paths[0])
             )

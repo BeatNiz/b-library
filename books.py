@@ -80,9 +80,13 @@ class Book:
         # The sidebar retains its visible photos separately from full-size pages.
         return self._render(index, 94, 102, False, 1)
 
-    def _render(self, index, width, height, fit_width, zoom):
+    def editing_page(self, index):
+        # A fixed working resolution keeps lettering independent of window size and zoom.
+        return self._render(index, 0, 0, False, 1, fixed_scale=2 if self.pdf else 1)
+
+    def _render(self, index, width, height, fit_width, zoom, fixed_scale=None):
         def scale(w, h):
-            fit = width / w if fit_width else min(width / w, height / h)
+            fit = fixed_scale or (width / w if fit_width else min(width / w, height / h))
             return min(fit * zoom, math.sqrt(12_000_000 / (w * h)), 16000 / max(w, h))
 
         if self.pdf:
@@ -103,6 +107,8 @@ class Book:
                 raise ValueError("La resolución de esta imagen es demasiado grande.")
             image = ImageOps.exif_transpose(original).convert("RGB")
         factor = scale(*image.size)
+        if factor == 1:
+            return image
         return image.resize(tuple(max(1, round(v * factor)) for v in image.size),
                             Image.Resampling.LANCZOS)
 

@@ -93,7 +93,7 @@ class LibraryTests(unittest.TestCase):
         tabs = self.window.tabs
         self.assertEqual(
             [tabs.tabText(i) for i in range(tabs.count())],
-            ["Mi colección", "Favoritos", "Escenas y vistos"],
+            ["Mi colección", "Favoritos", "Escenas y vistos", "HT"],
         )
         import_button = next(
             b for b in collection.findChildren(QPushButton) if b.text() == "Importar carpeta…"

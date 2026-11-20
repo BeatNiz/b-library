@@ -56,6 +56,7 @@ from books import Book
 from catalog import Catalog
 from collection import Collection
 from folder_settings import SettingsDialog
+from ht_editor import LetteringEditor
 from theme import ASSETS, ButtonGlyph, apply_theme, glyph
 
 
@@ -452,6 +453,21 @@ class Reader(QMainWindow):
         self.favorites.reading_changed.connect(self.reload_seen)
         self.tabs.addTab(self.favorites, glyph("favorite"), "Favoritos")
         self.tabs.addTab(self.library, glyph("scenes"), "Escenas y vistos")
+        self.ht = LetteringEditor(self.collection.settings)
+        ht_index = self.tabs.addTab(self.ht, "HT")
+        # Expose the studio's page through the separate right-hand tab.
+        self.tabs.setTabVisible(ht_index, False)
+        self.ht_tab = QPushButton("HT")
+        self.ht_tab.setObjectName("studioTab")
+        self.ht_tab.setIcon(glyph("edit", "mint"))
+        self.ht_tab.setCheckable(True)
+        self.ht_tab.setShortcut("Alt+H")
+        self.ht_tab.setAccessibleName("HT · Herramientas para Tradumaquetas")
+        self.ht_tab.setToolTip(self.ht_tab.accessibleName())
+        self.ht_tab.clicked.connect(self.select_studio)
+        self.tabs.setCornerWidget(self.ht_tab, Qt.TopRightCorner)
+        self.collection.letter_requested.connect(self.edit_in_studio)
+        self.favorites.letter_requested.connect(self.edit_in_studio)
         self.tabs.setIconSize(QSize(18, 18))
         self.tabs.currentChanged.connect(self.library_tab_changed)
         self.transfer.setMenu(self.collection.menu(self.transfer))
@@ -591,9 +607,10 @@ class Reader(QMainWindow):
         self.stack.setCurrentWidget(self.tabs)
         self.collection.reload()
         self.favorites.reload()
-        self.transfer.show()
-        self.setWindowTitle("Biblioteca · B-Library")
-        self.pick_button.show()
+        studio = self.tabs.currentWidget() is self.ht
+        self.transfer.setVisible(not studio)
+        self.setWindowTitle("HT · B-Library" if studio else "Biblioteca · B-Library")
+        self.pick_button.setVisible(not studio)
         for b in (self.home_button, self.full_button):
             b.hide()
         self.reload_scenes()
@@ -604,10 +621,26 @@ class Reader(QMainWindow):
         dialog.exec()
         dialog.deleteLater()
 
+    def select_studio(self):
+        self.tabs.setCurrentWidget(self.ht)
+        self.ht_tab.setChecked(True)
+
+    def edit_in_studio(self, path):
+        if self.ht.open_document(path):
+            if self.book:
+                self.home()
+            self.select_studio()
+
     def library_tab_changed(self, index):
         for i, symbol in enumerate(("library", "favorite", "scenes")):
             self.tabs.setTabIcon(i, glyph(symbol, "active" if index == i else "idle"))
         tab = self.tabs.widget(index)
+        studio = tab is self.ht
+        self.ht_tab.setChecked(studio)
+        if not self.book:
+            self.pick_button.setVisible(not studio)
+            self.transfer.setVisible(not studio)
+            self.setWindowTitle("HT · B-Library" if studio else "Biblioteca · B-Library")
         if tab is self.collection:
             self.collection.group = ""
             self.collection.reload()
@@ -730,6 +763,9 @@ class Reader(QMainWindow):
             self.reload_scenes()
 
     def pick(self):
+        if not self.book and self.tabs.currentWidget() is self.ht:
+            self.ht.pick()
+            return
         path, _ = QFileDialog.getOpenFileName(
             self,
             "Abrir libro",
@@ -741,6 +777,9 @@ class Reader(QMainWindow):
             self.open_book(path)
 
     def open_book(self, path, bookmark_page=None):
+        if Path(path).suffix.lower() == ".bht":
+            self.edit_in_studio(path)
+            return
         if (
             not Path(path).is_file()
             and self.db.execute("SELECT 1 FROM library_files WHERE path=?", (str(path),)).fetchone()
@@ -1036,6 +1075,8 @@ class Reader(QMainWindow):
                 self.go(value - 1)
 
     def focus_search(self):
+        if not self.book and self.tabs.currentWidget() is self.ht:
+            return
         if not self.book:
             if self.tabs.currentWidget() in (self.collection, self.favorites):
                 query = self.tabs.currentWidget().title_query
@@ -1096,11 +1137,18 @@ class Reader(QMainWindow):
     def dropEvent(self, event):
         for url in event.mimeData().urls():
             if url.isLocalFile():
-                self.open_book(url.toLocalFile())
+                if not self.book and self.tabs.currentWidget() is self.ht:
+                    self.ht.open_document(url.toLocalFile())
+                else:
+                    self.open_book(url.toLocalFile())
                 event.acceptProposedAction()
                 break
 
     def closeEvent(self, event):
+        if not self.ht.may_leave():
+            event.ignore()
+            return
+        self.ht.release()
         self.draw_timer.stop()
         self.thumb_timer.stop()
         if self.book:

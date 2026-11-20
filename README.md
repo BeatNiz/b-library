@@ -52,6 +52,17 @@ Si moviste o renombraste un libro en Windows, abre su acceso o haz clic derecho 
 
 En **Importar / Exportar → Guardar copia de seguridad…** se crea un archivo `.blibrary` con las fichas bibliográficas, carpetas, series, orden de lectura, favoritos, historial, modos y escenas con sus etiquetas. Los PDF, CBR y CBZ se trasladan por separado. **Restaurar copia de seguridad…** pide confirmación para reemplazar el catálogo actual. Si faltan archivos, puedes elegir una carpeta en este equipo; se revisan sus subcarpetas y se proponen coincidencias por nombre único. Las rutas ambiguas se pueden resolver después con **Localizar archivo…**.
 
+## HT · Herramientas para Tradumaquetas
+
+Entra en **HT**, en el extremo derecho de las pestañas, o usa **Abrir en HT…** en el menú de un título de la colección. El taller abre PDF, CBR y CBZ.
+
+1. Usa **Cubrir área** para tapar el texto original o **Pincel** para limpiar cerca del borde de un globo. **Tomar color** recoge el tono de la página. Puedes ampliar el lienzo con **+** y deshacer una intervención con **Ctrl+Z**.
+2. Con **Rotular**, arrastra un recuadro, escribe la traducción y elige fuente, tinta y tamaño máximo. El texto se centra y ajusta al espacio. Para editarlo o quitarlo, vuelve a pulsar sobre él con **Rotular**.
+3. **Guardar proyecto…** crea un archivo `.bht` con las ediciones por página. Conserva también el documento original. Puedes volver a abrir el proyecto desde HT y localizar el original si lo has movido.
+4. **Exportar CBZ…** genera un cómic completo para leer o compartir. Las páginas editadas se exportan como PNG. En CBR y CBZ, las imágenes sin ediciones conservan sus datos originales. Las páginas PDF se rasterizan a 144 ppp, con el límite de trabajo de 12 megapíxeles y 16 000 píxeles por lado.
+
+La paleta inicial incluye Comic Neue, Bangers y Kalam junto con siete familias de Windows. **Añadir fuente…** permite incorporar otras familias instaladas y recuerda la selección. Al abrir un proyecto en otro equipo, instala sus fuentes adicionales para reproducir la misma rotulación. Las tres fuentes incluidas se distribuyen bajo la SIL Open Font License, disponible junto a cada archivo en `assets/fonts`.
+
 ## Controles
 
 | Acción | Control |
