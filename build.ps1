@@ -1,5 +1,6 @@
 param([string]$Unrar = "$env:ProgramFiles\WinRAR\UnRAR.exe")
 $ErrorActionPreference = 'Stop'
+$originalPath = $env:Path
 Push-Location $PSScriptRoot
 try {
     if (!(Test-Path -LiteralPath $Unrar -PathType Leaf)) {
@@ -12,8 +13,11 @@ try {
     $python = '.\.venv\Scripts\python.exe'
     & $python -m pip install -r requirements.txt
     if ($LASTEXITCODE) { throw 'Fallo al instalar las dependencias.' }
-    & $python -m PyInstaller --noconfirm --onefile --windowed --name B-Reader --icon assets/reader.ico --add-data 'assets;assets' --collect-all tkinterdnd2 --collect-all pypdfium2_raw --add-binary "$Unrar;." reader.py
+    # Limit native dependency discovery to this environment and Windows.
+    $env:Path = "$(Resolve-Path '.venv\Scripts');$env:SystemRoot\System32;$env:SystemRoot"
+    & $python -m PyInstaller --workpath build/qt --noconfirm --onefile --windowed --name B-Reader --icon assets/reader.ico --add-data 'assets;assets' --exclude-module tkinter --exclude-module PyQt6 --exclude-module PyQt5 --collect-all pypdfium2_raw --add-binary "$Unrar;." reader.py
     if ($LASTEXITCODE) { throw 'Fallo al compilar B-Reader.' }
 } finally {
+    $env:Path = $originalPath
     Pop-Location
 }

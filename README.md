@@ -6,6 +6,8 @@ El tema **Astro Skull** combina una portada ilustrada de ciencia ficción, un em
 
 Al crear o editar un marcador, puedes añadir varias etiquetas separadas por comas (por ejemplo, *Batalla, Favoritos*). En la biblioteca, el selector **Todas las etiquetas** permite elegir una etiqueta de cualquier cómic. En el panel de marcadores solo aparecen las del archivo abierto. El filtro funciona por sí solo, incluso con escenas sin nombre, y se puede combinar con la búsqueda por nombre. Vuelve a **Todas las etiquetas** para quitar el filtro.
 
+La interfaz está hecha con PySide6 (Qt Widgets). Astro Skull se aplica a la biblioteca, el lector, los menús y los diálogos. En Windows 11, la barra de título nativa usa la paleta del lector.
+
 ## Controles
 
 | Acción | Control |
@@ -35,7 +37,7 @@ El zoom se aplica sobre el ajuste elegido. En los cómics se ordenan las imágen
 
 ## Generar el ejecutable
 
-En Windows x64 con Python 3.13 (incluidos Tcl/Tk) y UnRAR de RARLAB, ejecuta desde esta carpeta con PowerShell:
+En Windows x64 con Python 3.13 y UnRAR de RARLAB, ejecuta desde esta carpeta con PowerShell:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\build.ps1
