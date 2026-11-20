@@ -9,7 +9,7 @@ from tempfile import NamedTemporaryFile
 from catalog import BIB_FIELDS, FORMATS, folder_name, validate_bibliography
 
 COLUMNS = {
-    "shelves": "name,is_series",
+    "shelves": "name,is_series,favorite,is_read",
     "library_files": "path,shelf,favorite,read_state,volume_order," + ",".join(BIB_FIELDS),
     "recent": "path,page,used",
     "reading_modes": "path,manga,spread",
@@ -37,7 +37,7 @@ def export_library(db, destination):
     try:
         with tmp:
             json.dump(
-                {"format": "B-Library", "version": 2, "tables": tables}, tmp, ensure_ascii=False
+                {"format": "B-Library", "version": 3, "tables": tables}, tmp, ensure_ascii=False
             )
         os.replace(tmp.name, destination)
     finally:
@@ -50,7 +50,7 @@ def read_backup(source):
     if (
         not isinstance(data, dict)
         or data.get("format") != "B-Library"
-        or data.get("version") not in (1, 2)
+        or data.get("version") not in (1, 2, 3)
     ):
         raise ValueError("Selecciona una copia de B-Library compatible.")
     tables = data.get("tables")
@@ -61,6 +61,10 @@ def read_backup(source):
         if not isinstance(tables[table], list):
             raise ValueError("La copia contiene una tabla inválida.")
         for row in tables[table]:
+            if table == "shelves" and data["version"] < 3:
+                if not isinstance(row, list) or len(row) != 2:
+                    raise ValueError("La copia contiene una carpeta inválida.")
+                row.extend([0, 0])
             if table == "library_files" and data["version"] == 1:
                 if not isinstance(row, list) or len(row) != 5:
                     raise ValueError("La copia contiene una ficha antigua inválida.")
@@ -79,9 +83,14 @@ def read_backup(source):
                     continue
                 elif type(value) is not int or not 0 <= value <= 2**63 - 1:
                     raise ValueError("La copia contiene un valor numérico inválido.")
-                elif key in {"manga", "spread", "favorite", "is_series", "read_state"} and value > (
-                    2 if key == "read_state" else 1
-                ):
+                elif key in {
+                    "manga",
+                    "spread",
+                    "favorite",
+                    "is_series",
+                    "is_read",
+                    "read_state",
+                } and value > (2 if key == "read_state" else 1):
                     raise ValueError("La copia contiene un estado inválido.")
                 if key == "path":
                     path = Path(value)

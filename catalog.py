@@ -137,14 +137,58 @@ class Catalog:
                     db.execute(
                         f"ALTER TABLE library_files ADD COLUMN {field} TEXT NOT NULL DEFAULT ''"
                     )
-            if "is_series" not in {r[1] for r in db.execute("PRAGMA table_info(shelves)")}:
-                db.execute("ALTER TABLE shelves ADD COLUMN is_series INTEGER NOT NULL DEFAULT 0")
+            shelf_columns = {r[1] for r in db.execute("PRAGMA table_info(shelves)")}
+            for column in ("is_series", "favorite", "is_read"):
+                if column not in shelf_columns:
+                    db.execute(
+                        f"ALTER TABLE shelves ADD COLUMN {column} INTEGER NOT NULL DEFAULT 0"
+                    )
         self.recover()
 
     def shelves(self):
         return [""] + [
             r[0] for r in self.db.execute("SELECT name FROM shelves ORDER BY name COLLATE NOCASE")
         ]
+
+    def shelf_entries(self, favorites_only=False):
+        return self.db.execute(
+            "SELECT name,is_series,favorite,is_read FROM shelves "
+            "WHERE (?=0 OR favorite=1) ORDER BY name COLLATE NOCASE",
+            (favorites_only,),
+        ).fetchall()
+
+    def set_shelf_mark(self, shelf, mark, enabled, *, recursive):
+        if mark not in ("favorite", "is_read"):
+            raise ValueError("Marca de carpeta desconocida.")
+        with self.db:
+            row = self.db.execute(
+                f"UPDATE shelves SET {mark}=? WHERE name=? RETURNING name", (bool(enabled), shelf)
+            ).fetchone()
+            if row is None:
+                raise ValueError("La carpeta ya no está en la biblioteca.")
+            if recursive:
+                shelf = row[0]
+                self.db.execute(
+                    f"UPDATE shelves SET {mark}=? WHERE instr(name, ? || '/')=1",
+                    (bool(enabled), shelf),
+                )
+                scope = "(shelf=? OR instr(shelf, ? || '/')=1)"
+                if mark == "favorite":
+                    self.db.execute(
+                        f"UPDATE library_files SET favorite=? WHERE {scope}",
+                        (bool(enabled), shelf, shelf),
+                    )
+                else:
+                    self.db.execute(
+                        f"UPDATE library_files SET read_state=? WHERE {scope}",
+                        (2 if enabled else 0, shelf, shelf),
+                    )
+                    if not enabled:
+                        self.db.execute(
+                            f"UPDATE recent SET page=0 WHERE path COLLATE NOCASE IN "
+                            f"(SELECT path FROM library_files WHERE {scope})",
+                            (shelf, shelf),
+                        )
 
     def add_shelf(self, parent, name):
         shelf = "/".join(filter(None, (parent, folder_name(name))))

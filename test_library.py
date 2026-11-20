@@ -14,6 +14,7 @@ from unittest.mock import patch
 from PySide6.QtCore import QEvent, QSettings, Qt
 from PySide6.QtTest import QTest
 from bibliography_dialog import BibliographyDialog
+from folder_settings import SettingsDialog, includes_contents
 from collection import DETAIL_COLUMNS, FAVORITE, Collection
 from PySide6.QtWidgets import (
     QApplication,
@@ -120,6 +121,97 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(self.window.favorites.model.item(0).data(), str(books[2]))
         tabs.setCurrentWidget(collection)
         self.assertEqual(collection.model.rowCount(), 3)
+
+    def test_folder_marks_and_settings(self):
+        w = self.window
+        c, fav = w.collection, w.favorites
+        parent = w.catalog.add_shelf("", "Saga_%")
+        child = w.catalog.add_shelf(parent, "Extras")
+        outside = w.catalog.add_shelf("", "Saga_% 2")
+        books = [self.root / f"{i}.cbz" for i in range(3)]
+        for book, shelf in zip(books, (parent, child, outside)):
+            book.touch()
+            w.catalog.add([book], shelf)
+            w.db.execute("INSERT INTO recent VALUES(?,7,42)", (str(book),))
+        w.db.commit()
+        w.home()
+        w.show()
+        self.app.processEvents()
+
+        def click(panel, shelf, column):
+            QTest.mouseClick(panel.tree.itemWidget(panel.shelf_nodes[shelf], column), Qt.LeftButton)
+
+        def marks():
+            return {s: (fav, read) for s, _, fav, read in w.catalog.shelf_entries()}
+
+        click(c, parent, 1)
+        self.assertEqual(w.catalog.favorites(), [])
+        self.assertEqual(c.group, "")
+        w.tabs.setCurrentWidget(fav)
+        fav.tree.setCurrentItem(fav.shelf_nodes[parent])
+        self.assertEqual({fav.model.item(i).data() for i in range(2)}, set(map(str, books[:2])))
+        click(fav, parent, 2)
+        self.assertEqual(marks(), {parent: (1, 1), child: (0, 1), outside: (0, 0)})
+        self.assertEqual([w.catalog.bibliography(b)[1:] for b in books[:2]], [(2, 8), (2, 8)])
+        click(fav, parent, 2)
+        self.assertEqual([w.catalog.bibliography(b)[1:] for b in books[:2]], [(0, 0), (0, 0)])
+        self.assertEqual(dict(w.catalog.recents())[str(books[2])], 7)
+
+        def configure(dialog):
+            self.assertEqual(dialog.windowTitle(), "Ajustes")
+            self.assertEqual(dialog.choices["favorite"].currentIndex(), 0)
+            self.assertEqual(dialog.choices["is_read"].currentIndex(), 1)
+            dialog.choices["favorite"].setCurrentIndex(1)
+            dialog.choices["is_read"].setCurrentIndex(0)
+            dialog.accept()
+            return dialog.result()
+
+        with patch.object(SettingsDialog, "exec", configure):
+            w.settings_button.click()
+        self.assertEqual(marks()[child], (0, 0))
+        w.tabs.setCurrentWidget(c)
+        click(c, parent, 2)
+        self.assertEqual(marks()[parent], (1, 1))
+        self.assertEqual(marks()[child], (0, 0))
+        self.assertEqual(w.catalog.bibliography(books[0])[1:], (0, 0))
+        click(c, parent, 1)
+        click(c, parent, 1)
+        self.assertEqual(set(w.catalog.favorites()), set(map(str, books[:2])))
+        self.assertEqual(marks(), {parent: (1, 1), child: (1, 0), outside: (0, 0)})
+        w.tabs.setCurrentWidget(fav)
+        fav.tree.setCurrentItem(fav.shelf_nodes[parent])
+        click(fav, parent, 1)
+        self.assertEqual(fav.group, "")
+        self.assertEqual(w.catalog.favorites(), [])
+        self.assertTrue(fav.folder_panel.isHidden())
+        c.settings.sync()
+        saved = QSettings(c.settings.fileName(), QSettings.IniFormat)
+        dialog = SettingsDialog(saved)
+        dialog.choices["favorite"].setCurrentIndex(0)
+        dialog.reject()
+        self.assertTrue(includes_contents(saved, "favorite"))
+        self.assertFalse(includes_contents(saved, "is_read"))
+
+    def test_folder_marks_backup_and_legacy_defaults(self):
+        w = self.window
+        shelf = w.catalog.add_shelf("", "Vacía")
+        w.catalog.set_series(shelf, True)
+        for mark in ("favorite", "is_read"):
+            w.catalog.set_shelf_mark(shelf, mark, True, recursive=False)
+        copy = self.root / "carpetas.blibrary"
+        export_library(w.db, copy)
+        tables = read_backup(copy)
+        w.db.execute("DELETE FROM shelves")
+        w.db.commit()
+        restore_library(w.db, tables, {})
+        self.assertEqual(w.catalog.shelf_entries(), [(shelf, 1, 1, 1)])
+        legacy = json.loads(copy.read_text("utf8"))
+        legacy["tables"]["shelves"][0] = [shelf, 1]
+        for version in (1, 2):
+            legacy["version"] = version
+            copy.write_text(json.dumps(legacy), "utf8")
+            restore_library(w.db, read_backup(copy), {})
+            self.assertEqual(w.catalog.shelf_entries(), [(shelf, 1, 0, 0)])
 
     def test_series_navigation_filters_and_relink(self):
         w = self.window

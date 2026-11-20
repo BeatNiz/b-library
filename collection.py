@@ -44,6 +44,8 @@ from PySide6.QtWidgets import (
     QLabel,
     QTreeWidget,
     QTreeWidgetItem,
+    QHeaderView,
+    QToolButton,
     QTreeView,
     QListView,
     QStackedWidget,
@@ -70,6 +72,7 @@ from PySide6.QtWidgets import (
 from theme import ButtonGlyph, glyph
 from books import Book
 from bibliography_dialog import BibliographyDialog
+from folder_settings import includes_contents
 from catalog import (
     BIB_FIELDS,
     Catalog,
@@ -429,6 +432,7 @@ class Collection(QWidget):
         self.job = None
         self.favorites = favorites
         self.group = ""
+        self.shelf_nodes = {}
         self.view_key = "favorites/view" if favorites else "catalog/view"
         self.settings = QSettings("BeatNiz", "B-Library")
         if not self.settings.contains(self.view_key):
@@ -442,16 +446,26 @@ class Collection(QWidget):
         split = QSplitter()
         split.setHandleWidth(10)
         layout.addWidget(split, 1)
-        folders = QWidget()
+        self.folder_panel = folders = QWidget()
         folders.setObjectName("folders")
         sidebar = QVBoxLayout(folders)
         sidebar.setContentsMargins(12, 12, 12, 12)
-        heading = QLabel("Carpetas")
+        heading = QLabel("Carpetas favoritas" if favorites else "Carpetas")
         heading.setObjectName("section")
         sidebar.addWidget(heading)
         self.tree = QTreeWidget()
         self.tree.setObjectName("folderTree")
+        self.tree.setColumnCount(3)
+        self.tree.setHeaderLabels(["Carpeta", "Favorito", "Leído"])
         self.tree.setHeaderHidden(True)
+        header = self.tree.header()
+        header.setStretchLastSection(False)
+        header.setMinimumSectionSize(24)
+        header.setSectionResizeMode(0, QHeaderView.Stretch)
+        for col in (1, 2):
+            header.setSectionResizeMode(col, QHeaderView.Fixed)
+            header.resizeSection(col, 26)
+        self.tree.setRootIsDecorated(not favorites)
         self.tree.setIndentation(13)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(self.folder_menu)
@@ -459,6 +473,7 @@ class Collection(QWidget):
         self.new_shelf = QPushButton("Nueva carpeta…")
         ButtonGlyph(self.new_shelf, "new-folder")
         self.new_shelf.clicked.connect(self.new_folder)
+        self.new_shelf.setVisible(not favorites)
         sidebar.addWidget(self.new_shelf)
         split.addWidget(folders)
         folders.setVisible(not favorites)
@@ -640,27 +655,70 @@ class Collection(QWidget):
         except (OSError, ValueError, sqlite3.Error, RecursionError) as exc:
             QMessageBox.warning(self, "No se pudo restaurar la copia", str(exc))
 
-    def reload(self):
-        if self.favorites:
-            self.reload_files()
-            return
+    def reload(self, *, keep_expansion=False):
+        collapsed = {
+            shelf
+            for shelf, item in self.shelf_nodes.items()
+            if keep_expansion and item.childCount() and not item.isExpanded()
+        }
+        entries = self.catalog.shelf_entries(self.favorites)
+        self.folder_panel.setVisible(not self.favorites or bool(entries))
         self.tree.blockSignals(True)
         self.tree.clear()
-        root = QTreeWidgetItem(self.tree, ["Todos los archivos"])
+        root = QTreeWidgetItem(
+            self.tree, ["Títulos favoritos" if self.favorites else "Todos los archivos"]
+        )
+        root.setFirstColumnSpanned(True)
         root.setIcon(0, glyph("library", "active"))
         root.setData(0, Qt.UserRole, "")
         nodes = {"": root}
-        series = self.catalog.series()
-        for shelf in self.catalog.shelves()[1:]:
+        for shelf, series, favorite, is_read in entries:
             parent, _, leaf = shelf.rpartition("/")
-            item = QTreeWidgetItem(nodes[parent], [leaf])
-            item.setIcon(0, glyph("spread" if shelf in series else "folder"))
+            if self.favorites:
+                item = QTreeWidgetItem(self.tree, [shelf])
+            else:
+                item = QTreeWidgetItem(nodes[parent], [leaf])
+            item.setIcon(0, glyph("spread" if series else "folder"))
             item.setData(0, Qt.UserRole, shelf)
+            item.setToolTip(0, shelf)
+            self.add_folder_mark(item, shelf, "favorite", bool(favorite), 1)
+            self.add_folder_mark(item, shelf, "is_read", bool(is_read), 2)
             nodes[shelf] = item
         self.tree.setCurrentItem(nodes.get(self.group, root))
         self.tree.expandAll()
+        for shelf in collapsed.intersection(nodes):
+            nodes[shelf].setExpanded(False)
+        self.shelf_nodes = nodes
         self.tree.blockSignals(False)
         self.selected_folder(self.tree.currentItem())
+
+    def add_folder_mark(self, item, shelf, mark, checked, column):
+        button = QToolButton()
+        button.setObjectName("shelfMark")
+        button.setCheckable(True)
+        button.setChecked(checked)
+        button.setCursor(Qt.PointingHandCursor)
+        if mark == "favorite":
+            icon = glyph("favorite", "gold" if checked else "idle")
+            action = "Quitar de favoritos" if checked else "Marcar como favorita"
+        else:
+            icon = glyph("book-read", "mint") if checked else glyph("spread")
+            action = "Marcar como no leída" if checked else "Marcar como leída"
+        button.setIcon(icon)
+        button.setAccessibleName(f"{action} · {shelf}")
+        button.setToolTip(button.accessibleName())
+        button.clicked.connect(lambda enabled: self.mark_folder(shelf, mark, enabled))
+        self.tree.setItemWidget(item, column, button)
+
+    def mark_folder(self, shelf, mark, enabled):
+        recursive = includes_contents(self.settings, mark)
+        try:
+            self.catalog.set_shelf_mark(shelf, mark, enabled, recursive=recursive)
+        except (ValueError, sqlite3.Error) as exc:
+            QMessageBox.warning(self, "Marca de carpeta", str(exc))
+        self.reload(keep_expansion=True)
+        if recursive and mark == "is_read":
+            self.reading_changed.emit()
 
     def selected_folder(self, item, *_):
         if item is None:
@@ -676,11 +734,12 @@ class Collection(QWidget):
         terms = search_terms(query)
         fmt = self.format_filter.currentText().lower() if self.format_filter.currentIndex() else ""
         state = self.state_filter.currentIndex() - 1
-        only_fav = self.favorites or self.only_favorites.isChecked()
+        only_fav = (self.favorites and not self.group) or self.only_favorites.isChecked()
         records = self.catalog.db.execute(
             f"SELECT f.path,f.favorite,f.read_state,f.volume_order,r.page,f.title{extra_sql} FROM library_files f "
-            "LEFT JOIN recent r ON f.path=r.path WHERE (?='' OR f.shelf=?) AND (?=-1 OR f.read_state=?) AND (?=0 OR f.favorite=1)",
-            (self.group, self.group, state, state, only_fav),
+            "LEFT JOIN recent r ON f.path=r.path WHERE (?='' OR f.shelf=? OR (? AND instr(f.shelf, ? || '/')=1)) "
+            "AND (?=-1 OR f.read_state=?) AND (?=0 OR f.favorite=1)",
+            (self.group, self.group, self.favorites, self.group, state, state, only_fav),
         )
         series = self.group in self.catalog.series()
         rows = [
@@ -712,16 +771,21 @@ class Collection(QWidget):
                 items.append(QStandardItem(page_text(read_state, page)))
             self.model.appendRow(items)
         self.heading.setText(
-            "Favoritos" if self.favorites else self.group.rpartition("/")[2] or "Todos los archivos"
+            self.group.rpartition("/")[2]
+            or ("Favoritos" if self.favorites else "Todos los archivos")
         )
         self.heading.setToolTip(self.group or self.heading.text())
         self.empty.setText(
             "No hay títulos con estos filtros."
             if query or fmt or state >= 0 or self.only_favorites.isChecked()
             else (
-                "Marca la estrella de un título en Mi colección para guardarlo aquí."
-                if self.favorites
-                else "Importa archivos o una carpeta para añadir títulos aquí."
+                "Esta carpeta está vacía."
+                if self.group and self.favorites
+                else (
+                    "Marca la estrella de un título o una carpeta en Mi colección para guardarlo aquí."
+                    if self.favorites
+                    else "Importa archivos o una carpeta para añadir títulos aquí."
+                )
             )
         )
         self.status.setText(f"{len(rows)} {'título' if len(rows)==1 else 'títulos'}")
@@ -929,7 +993,9 @@ class Collection(QWidget):
         self.reading_changed.emit()
 
     def favorite_settled(self, index):
-        if (self.favorites or self.only_favorites.isChecked()) and not index.data(FAVORITE):
+        if (
+            (self.favorites and not self.group) or self.only_favorites.isChecked()
+        ) and not index.data(FAVORITE):
             self.remove_visible_row(index)
 
     def remove_visible_row(self, index):

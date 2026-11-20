@@ -55,6 +55,7 @@ from PySide6.QtWidgets import (
 from books import Book
 from catalog import Catalog
 from collection import Collection
+from folder_settings import SettingsDialog
 from theme import ASSETS, ButtonGlyph, apply_theme, glyph
 
 
@@ -429,6 +430,8 @@ class Reader(QMainWindow):
         self.full_button = button("Pantalla completa", self.fullscreen, symbol="full")
         bar.addWidget(self.home_button)
         bar.addWidget(self.full_button)
+        self.settings_button = button("Ajustes", self.open_settings, symbol="manage")
+        bar.addWidget(self.settings_button)
         main.addWidget(self.bar)
         self.stack = QStackedWidget()
         main.addWidget(self.stack)
@@ -595,6 +598,11 @@ class Reader(QMainWindow):
             b.hide()
         self.reload_scenes()
         self.reload_seen()
+
+    def open_settings(self):
+        dialog = SettingsDialog(self.collection.settings, self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def library_tab_changed(self, index):
         for i, symbol in enumerate(("library", "favorite", "scenes")):

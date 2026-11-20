@@ -22,6 +22,10 @@ Con clic derecho sobre un título, abre **Ficha bibliográfica…**. En **Obra**
 
 La estrella de cada título se llena de amarillo al añadirlo a **Favoritos** y vuelve al contorno al retirarlo. En las vistas de portadas está en la esquina superior derecha. En lista y detalles está junto al nombre.
 
+En el árbol de **Carpetas**, pulsa la estrella para marcar o desmarcar una carpeta como favorita. Desde **Favoritos** puedes seleccionarla para ver sus archivos y los de sus subcarpetas. El icono de libro permite marcar o desmarcar una carpeta como leída.
+
+En **Ajustes → Marcas de carpetas** eliges por separado el alcance de **Favoritos** y **Leído**. Inicialmente, la estrella marca solo la carpeta y el libro marca toda su rama. Al desmarcar como leída una rama completa, sus archivos vuelven a **Sin empezar** y a la primera página. Los ajustes se guardan para las próximas acciones. Las marcas de cada carpeta se incluyen en la copia de seguridad de la biblioteca.
+
 En **Escenas y vistos**, activa **Gestionar escenas** para editar el nombre y las etiquetas de un marcador o eliminar varios. En **Vistos**, selecciona una lectura para continuar, selecciona varias para quitarlas o usa **Vaciar historial…**. Se conserva la página guardada. Los marcadores y el progreso de un título retirado vuelven a estar disponibles si lo importas en la misma ubicación.
 
 Selecciona una carpeta virtual (o la raíz para toda la colección) y pulsa **Importar / Exportar → Centralizar en…**. El selector nativo de Windows pide la carpeta de destino. La vista previa muestra las carpetas y cada movimiento antes de confirmar. Para *Serie 1*, el resultado será `Destino/Serie 1`, con sus subcarpetas. Los archivos con nombres repetidos reciben un sufijo numérico. Cada movimiento completado actualiza historial, preferencias y marcadores. Si detienes el proceso, los archivos ya trasladados permanecen en el destino y puedes volver a centralizar el resto.
