@@ -8,6 +8,12 @@ Al crear o editar un marcador, puedes añadir varias etiquetas separadas por com
 
 La interfaz está hecha con PySide6 (Qt Widgets). Astro Skull se aplica a la biblioteca, el lector, los menús y los diálogos. En Windows 11, la barra de título nativa usa la paleta del lector.
 
+## Organizar y centralizar
+
+**Mi colección** reúne los accesos internos a PDF, CBR y CBZ. Puedes importar archivos o el árbol de una carpeta desde **Importar / Exportar**, crear carpetas y subcarpetas virtuales y usar **Agrupar en…** con varios archivos seleccionados. Un doble clic abre el libro. Las vistas disponibles son lista, detalles e íconos grandes, medianos o pequeños. **Quitar acceso** conserva el original en Windows.
+
+Selecciona una carpeta virtual (o la raíz para toda la colección) y pulsa **Importar / Exportar → Centralizar en…**. El selector nativo de Windows pide la carpeta de destino. La vista previa muestra las carpetas y cada movimiento antes de confirmar. Para *Serie 1*, el resultado será `Destino/Serie 1`, con sus subcarpetas. Los archivos con nombres repetidos reciben un sufijo numérico. Cada movimiento completado actualiza historial, preferencias y marcadores. Si detienes el proceso, los archivos ya trasladados permanecen en el destino y puedes volver a centralizar el resto.
+
 ## Controles
 
 | Acción | Control |

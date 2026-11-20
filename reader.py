@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QStackedWidget,
+    QTabWidget,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -37,6 +38,8 @@ from PySide6.QtWidgets import (
 )
 
 from books import Book
+from catalog import Catalog
+from collection import Collection
 from theme import ASSETS, apply_theme
 
 
@@ -97,7 +100,14 @@ def clear_layout(layout):
 
 
 class Hero(QFrame):
-    def __init__(self, open_file):
+    def __init__(
+        self,
+        action,
+        *,
+        title="Biblioteca",
+        hint="Arrastra aquí un PDF, CBR o CBZ.",
+        action_text="Abrir archivo…",
+    ):
         super().__init__()
         self.art = QPixmap(str(ASSETS / "astro-skull.webp"))
         self.setMinimumHeight(134)
@@ -105,9 +115,9 @@ class Hero(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 8, 12, 8)
         layout.addStretch()
-        layout.addWidget(label("Biblioteca", "title"))
-        layout.addWidget(label("Arrastra aquí un PDF, CBR o CBZ."))
-        layout.addWidget(button("Abrir archivo…", open_file, "primary"), alignment=Qt.AlignLeft)
+        layout.addWidget(label(title, "title"))
+        layout.addWidget(label(hint))
+        layout.addWidget(button(action_text, action, "primary"), alignment=Qt.AlignLeft)
         layout.addStretch()
 
     def paintEvent(self, event):
@@ -246,6 +256,7 @@ class Reader(QMainWindow):
                     self.db.execute(
                         f"ALTER TABLE bookmarks ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"
                     )
+        self.catalog = Catalog(self.db)
         self.book = None
         self.index = 0
         self.zoom = 1.0
@@ -270,6 +281,8 @@ class Reader(QMainWindow):
         self.menu.aboutToShow.connect(self.populate_recent)
         recent.setMenu(self.menu)
         bar.addWidget(recent)
+        self.transfer = QPushButton("Importar / Exportar")
+        bar.addWidget(self.transfer)
         bar.addStretch()
         self.home_button = button("Biblioteca", self.home)
         self.full_button = button("Pantalla completa", self.fullscreen)
@@ -279,7 +292,25 @@ class Reader(QMainWindow):
         self.stack = QStackedWidget()
         main.addWidget(self.stack)
         self.library = QWidget()
-        self.stack.addWidget(self.library)
+        self.tabs = QTabWidget()
+        self.stack.addWidget(self.tabs)
+        self.collection = Collection(self.catalog)
+        collection_header = Hero(
+            self.collection.import_files,
+            title="Mi colección",
+            hint="Organiza tus PDF, CBR y CBZ en carpetas.",
+            action_text="Importar archivos…",
+        )
+        collection_header.setFixedHeight(134)
+        self.collection.layout().insertWidget(0, collection_header)
+        self.collection.opened.connect(self.open_book)
+        self.collection.changed.connect(self.home)
+        self.tabs.addTab(self.collection, "Mi colección")
+        self.tabs.addTab(self.library, "Escenas y recientes")
+        self.transfer.setMenu(self.collection.menu(self.transfer))
+        self.transfer.menu().aboutToShow.connect(
+            lambda: self.tabs.setCurrentWidget(self.collection)
+        )
         home = QVBoxLayout(self.library)
         self.hero = Hero(self.pick)
         home.addWidget(self.hero, 4)
@@ -388,9 +419,12 @@ class Reader(QMainWindow):
         self.book = None
         self.thumb_timer.stop()
         self.draw_timer.stop()
-        self.stack.setCurrentWidget(self.library)
+        self.stack.setCurrentWidget(self.tabs)
+        self.collection.reload()
+        self.transfer.show()
         self.setWindowTitle("Biblioteca · B-Reader")
-        for b in (self.home_button, self.pick_button, self.full_button):
+        self.pick_button.show()
+        for b in (self.home_button, self.full_button):
             b.hide()
         clear_layout(self.cards)
         rows = self.db.execute(
@@ -467,8 +501,11 @@ class Reader(QMainWindow):
             self.book.close()
         self.book = book
         self.path = str(book.path)
+        self.catalog.add([book.path])
+        self.transfer.hide()
         self.stack.setCurrentWidget(self.reading)
-        for b in (self.home_button, self.pick_button, self.full_button):
+        self.pick_button.show()
+        for b in (self.home_button, self.full_button):
             b.show()
         mode = self.db.execute(
             "SELECT manga,spread FROM reading_modes WHERE path=?", (self.path,)
@@ -723,6 +760,7 @@ class Reader(QMainWindow):
 
     def focus_search(self):
         if not self.book:
+            self.tabs.setCurrentWidget(self.library)
             target = self.search
         else:
             if not self.mb.isChecked():

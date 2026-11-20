@@ -11,6 +11,9 @@ from PySide6.QtWidgets import QApplication, QWidget
 ASSETS = Path(__file__).resolve().parent / "assets"
 STYLE = """
 QWidget { color:#eeeada; font-family:'Segoe UI'; font-size:10pt; }
+QTabWidget::pane {border:1px solid #34484b;background:#0e171b;}
+QTabBar::tab {background:#19282c;color:#c3d1c6;padding:7px 14px;}
+QTabBar::tab:selected {background:#314746;color:#fff0cf;border-bottom:2px solid #bdcda5;}
 QMainWindow, QDialog, QMessageBox, QFileDialog, QWidget#body {background:#0e171b;}
 QFrame#bar, QFrame#panel {background:#19282c; border:1px solid #34484b; border-radius:7px;}
 QLabel { background:transparent; }
