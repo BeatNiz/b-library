@@ -1,23 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1300" height="320" viewBox="0 0 1300 320">
+  <title>La Franja · Biblioteca</title>
   <defs>
-    <linearGradient id="base" x2="1" y2=".3"><stop stop-color="#061329"/><stop offset=".53" stop-color="#0d305d"/><stop offset="1" stop-color="#156aa9"/></linearGradient>
-    <linearGradient id="stripe" x2="1" y2="1"><stop stop-color="#f3faff"/><stop offset=".5" stop-color="#9dd8ff"/><stop offset="1" stop-color="#468bd0"/></linearGradient>
-    <pattern id="weave" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M-2 8 8-2m0 8 8-8" fill="none" stroke="#b0e0ff" stroke-width=".7" opacity=".27"/></pattern>
+    <linearGradient id="field"><stop offset="0" stop-color="#f4f7fa"/><stop offset=".48" stop-color="#edf2f6"/><stop offset="1" stop-color="#d1dfeb"/></linearGradient>
+    <linearGradient id="sash" x2="0.85" y2="1"><stop stop-color="#275f96"/><stop offset=".55" stop-color="#173d6d"/><stop offset="1" stop-color="#102e53"/></linearGradient>
   </defs>
-  <path fill="url(#base)" d="M0 0h1300v320H0z"/>
-  <path fill="url(#stripe)" opacity=".34" d="M618-32h160l393 373h-160Z"/>
-  <path fill="#6ecbff" opacity=".65" d="M689-32h9l393 373h-9Zm89 0h4l393 373h-4Z"/>
-  <path fill="url(#weave)" d="M626-20h158l374 360H997Z"/>
-  <g fill="none" stroke="#b9e4ff" stroke-width="1.6" opacity=".23">
-    <path d="M611 270q40-56 165-65h430q56 7 108 56M599 290q47-52 155-62h451q75 2 116 59M589 306q58-51 160-54h488q51 7 92 50"/>
-    <path d="M811 193v-51h4v51m10-53 35-12m337 61v-57h5v57m-13-56-31-13M841 231v13m55-15v13m55-15v13m55-15v13m55-15v13m55-15v13"/>
-    <circle cx="983" cy="135" r="79"/><circle cx="983" cy="135" r="108"/>
+  <rect width="1300" height="320" fill="url(#field)"/>
+  <g fill="none" stroke="#a5bace" opacity=".32">
+    <path d="M250 360 804 -40m-498 400L860 -40m-494 400L920 -40m-494 400L980 -40"/>
+    <path d="M720 400V245q0-30 45-46l415-149q58-22 120 0m-557 345V254q0-24 42-39l400-145q55-20 115-2m-535 321V264q0-17 32-29l400-145q50-18 118 2"/>
   </g>
-  <path d="M931 36 980 25l49 11v58c0 38-22 61-49 77-27-16-49-39-49-77Z"
-        fill="#0d3260" stroke="#d8f1ff" stroke-width="3"/>
-  <path d="M934 45v12l84 66 5-12Z" fill="#e8f6ff" opacity=".36"/>
-  <path d="M947 77q17-6 33 6 16-12 33-6v39q-17-6-33 6-16-12-33-6Zm33 6v39"
-        fill="#123b70" stroke="#eff9ff" stroke-width="4" stroke-linejoin="round"/>
-  <text x="980" y="212" text-anchor="middle" font-family="Segoe UI" font-weight="bold" font-style="italic"
-        font-size="40" fill="#edf8ff">PUEBLA FC</text>
+  <path d="M697 -10h188l440 340h-188Z" fill="url(#sash)"/>
+  <path d="M665 -10h8l440 340h-8Zm236 0h4l440 340h-4Z" fill="#4179a6"/>
+  <g stroke="#a2c6e0" fill="none" stroke-width="2" stroke-dasharray="5 6"><path d="M712 -10l440 340m-282-340 440 340"/></g>
+  <path d="M0 308h500l-16 4H0Z" fill="#508abb" opacity=".55"/>
 </svg>

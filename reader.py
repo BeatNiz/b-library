@@ -7,7 +7,7 @@ from functools import cached_property
 
 from portable_profile import library_database, portable_root
 
-from PySide6.QtCore import QPersistentModelIndex, QRectF, QEvent, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QPersistentModelIndex, QRect, QRectF, QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QLinearGradient,
@@ -127,6 +127,8 @@ class Hero(QFrame):
     def __init__(self, import_files, import_folder):
         super().__init__()
         self.art = QPixmap(str(cover_art()))
+        self.setObjectName("libraryHero")
+        self.club_crest = QApplication.windowIcon() if is_puebla() else None
         self.path = None
         self.caption = ""
         self.compact = None
@@ -210,11 +212,15 @@ class Hero(QFrame):
         frame.addRoundedRect(bounds, 12, 12)
         painter.setClipPath(frame)
         if is_puebla():
-            painter.fillRect(self.rect(), QColor("#061329"))
+            painter.fillRect(self.rect(), QColor("#f4f7fa"))
             art_width = min(self.width(), self.height() * self.art.width() / max(1, self.art.height()))
             art_height = art_width * self.art.height() / max(1, self.art.width())
             art_rect = QRectF(self.width() - art_width, (self.height() - art_height) / 2, art_width, art_height)
             painter.drawPixmap(art_rect, self.art, QRectF(self.art.rect()))
+            size = round(art_height * .77)
+            crest_box = QRect(round(art_rect.right() - art_width * .24 - size / 2),
+                             (self.height() - size) // 2, size, size)
+            self.club_crest.paint(painter, crest_box)
         elif is_floyd():
             # Frame the whole prism to the right of the library controls.
             painter.fillRect(self.rect(), Qt.black)
