@@ -24,11 +24,9 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QStandardItemModel,
     QStandardItem,
-    QIcon,
-    QImage,
-    QPixmap,
     QColor,
     QFont,
+    QShortcut,
     QPainter,
     QPainterPath,
     QPen,
@@ -47,7 +45,6 @@ from PySide6.QtWidgets import (
     QTreeWidget,
     QTreeWidgetItem,
     QHeaderView,
-    QToolButton,
     QTreeView,
     QListView,
     QStackedWidget,
@@ -72,7 +69,7 @@ from PySide6.QtWidgets import (
 )
 
 from theme import is_floyd, theme_color, ButtonGlyph, glyph
-from books import Book
+from portable_profile import portable_root
 from bibliography_dialog import BibliographyDialog
 from folder_settings import includes_contents
 from catalog import (
@@ -104,6 +101,7 @@ PAGE_COLUMN = list(DETAIL_COLUMNS).index("page")
 COMPLETION_COLUMN = list(DETAIL_COLUMNS).index("completed_at")
 SHELF_COMPLETION = Qt.UserRole + 1
 HIDDEN_COLUMNS_KEY = "details/hiddenColumns"
+EXPANDED_FOLDERS_KEY = "catalog/expandedFolders"
 
 
 def page_text(state, index):
@@ -118,6 +116,8 @@ MISSING = Qt.UserRole + 6
 
 
 class CoverView(QListView):
+    resized = Signal()
+
     def __init__(self):
         super().__init__()
         self.preferred_grid = QSize()
@@ -132,6 +132,7 @@ class CoverView(QListView):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.fit_grid()
+        self.resized.emit()
 
 
 class CoverDelegate(QStyledItemDelegate):
@@ -436,6 +437,45 @@ class MoveJob(QThread):
             db.close()
 
 
+class FolderTree(QTreeWidget):
+    mark_clicked = Signal(str, str, bool)
+
+    def mousePressEvent(self, event):
+        index = self.indexAt(event.position().toPoint())
+        self.pressed_mark = QPersistentModelIndex()
+        if event.button() == Qt.LeftButton and index.column() in (1, 2):
+            self.pressed_mark = QPersistentModelIndex(index)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        # The mark columns are actions; pointer motion never navigates the tree.
+        if self.indexAt(event.position().toPoint()).column() in (1, 2):
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        pressed = getattr(self, "pressed_mark", QPersistentModelIndex())
+        self.pressed_mark = QPersistentModelIndex()
+        if event.button() == Qt.LeftButton and pressed.isValid():
+            index = self.indexAt(event.position().toPoint())
+            if index == pressed:
+                shelf = index.siblingAtColumn(0).data(Qt.UserRole)
+                mark = "favorite" if index.column() == 1 else "is_read"
+                self.mark_clicked.emit(shelf, mark, not index.data(Qt.UserRole))
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if self.indexAt(event.position().toPoint()).column() in (1, 2):
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+
 class Collection(QWidget):
     reading_changed = Signal()
     opened = Signal(str)
@@ -443,21 +483,25 @@ class Collection(QWidget):
     pdf_requested = Signal(str)
     changed = Signal()
 
-    def __init__(self, catalog, *, favorites=False):
+    def __init__(self, catalog, *, favorites=False, cover_loader=None):
         super().__init__()
         self.catalog = catalog
         self.job = None
         self.favorites = favorites
         self._batch_preview = False
         self.group = ""
+        self.displayed_group = None
         self.shelf_nodes = {}
         self.view_key = "favorites/view" if favorites else "catalog/view"
-        self.settings = QSettings("BeatNiz", "B-Library")
-        if not self.settings.contains(self.view_key):
+        root = portable_root()
+        self.settings = (QSettings(str(root / "Datos" / "ajustes.ini"), QSettings.IniFormat)
+                         if root else QSettings("BeatNiz", "B-Library"))
+        if not root and not self.settings.contains(self.view_key):
             old_settings = QSettings("BeatNiz", "B-Reader")
             if old_settings.contains(self.view_key):
                 self.settings.setValue(self.view_key, old_settings.value(self.view_key))
-        self.cover_cache = {}
+        self.cover_loader = cover_loader
+        self.visible_covers = {}
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 10, 0, 0)
         layout.setSpacing(10)
@@ -471,7 +515,8 @@ class Collection(QWidget):
         heading = QLabel("Carpetas favoritas" if favorites else "Carpetas")
         heading.setObjectName("section")
         sidebar.addWidget(heading)
-        self.tree = QTreeWidget()
+        self.tree = FolderTree()
+        self.tree.mark_clicked.connect(self.mark_folder)
         self.tree.setObjectName("folderTree")
         self.tree.setColumnCount(3)
         self.tree.setHeaderLabels(["Carpeta", "Favorito", "Leído"])
@@ -509,6 +554,14 @@ class Collection(QWidget):
         self.heading.setMinimumWidth(25)
         self.heading.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         bar.addWidget(self.heading, 1)
+        self.refresh_folder_button = QPushButton("Recargar carpeta")
+        ButtonGlyph(self.refresh_folder_button, "refresh")
+        self.refresh_folder_button.setToolTip("Buscar nuevos PDF, CBR y CBZ en la carpeta seleccionada (F5)")
+        self.refresh_folder_button.setVisible(not favorites)
+        self.refresh_folder_button.clicked.connect(self.refresh_folder)
+        self.refresh_folder_shortcut = QShortcut("F5", self, context=Qt.WidgetWithChildrenShortcut)
+        self.refresh_folder_shortcut.activated.connect(self.refresh_folder)
+        bar.addWidget(self.refresh_folder_button)
         self.view = QComboBox()
         self.view.setAccessibleName("Vista de la colección")
         for name, symbol in zip(VIEWS, ("list", "details", "grid", "grid", "grid")):
@@ -624,13 +677,17 @@ class Collection(QWidget):
             view.selectionModel().selectionChanged.connect(self.update_selection_bar)
         self.timer = QTimer(self, singleShot=True)
         self.timer.timeout.connect(self.load_cover)
-        self.icons.verticalScrollBar().valueChanged.connect(lambda: self.timer.start(80))
+        self.icons.verticalScrollBar().valueChanged.connect(lambda: self.timer.start(50))
+        self.icons.resized.connect(lambda: self.timer.start(50))
         self.view.currentIndexChanged.connect(self.set_view)
         self.title_query.textChanged.connect(self.reload_files)
         self.format_filter.currentIndexChanged.connect(self.reload_files)
         self.state_filter.currentIndexChanged.connect(self.reload_files)
         self.only_favorites.toggled.connect(self.reload_files)
         self.tree.currentItemChanged.connect(self.selected_folder)
+        if not favorites:
+            self.tree.itemExpanded.connect(lambda item: self.save_expansion(item, True))
+            self.tree.itemCollapsed.connect(lambda item: self.save_expansion(item, False))
         self.reload()
         self.set_view()
 
@@ -700,18 +757,22 @@ class Collection(QWidget):
                 return
             restore_library(self.catalog.db, tables, locations)
             self.group = ""
-            self.cover_cache.clear()
             self.changed.emit()
             self.status.setText("Biblioteca restaurada.")
         except (OSError, ValueError, sqlite3.Error, RecursionError) as exc:
             QMessageBox.warning(self, "No se pudo restaurar la copia", str(exc))
 
-    def reload(self, *, keep_expansion=False):
-        collapsed = {
-            shelf
-            for shelf, item in self.shelf_nodes.items()
-            if keep_expansion and item.childCount() and not item.isExpanded()
-        }
+    def expanded_folders(self):
+        return set(self.settings.value(EXPANDED_FOLDERS_KEY, [""], type=list))
+
+    def save_expansion(self, item, expanded):
+        folders = self.expanded_folders()
+        shelf = item.data(0, Qt.UserRole)
+        folders.add(shelf) if expanded else folders.discard(shelf)
+        self.settings.setValue(EXPANDED_FOLDERS_KEY, sorted(folders))
+
+    def reload(self):
+        expanded = self.expanded_folders() if not self.favorites else set()
         entries = self.catalog.shelf_entries(self.favorites, with_completion=True)
         self.folder_panel.setVisible(not self.favorites or bool(entries))
         self.tree.blockSignals(True)
@@ -745,31 +806,27 @@ class Collection(QWidget):
             self.add_folder_mark(item, shelf, "favorite", bool(favorite), 1)
             self.add_folder_mark(item, shelf, "is_read", bool(is_read), 2)
             nodes[shelf] = item
-        self.tree.setCurrentItem(nodes.get(self.group, root))
-        self.tree.expandAll()
-        for shelf in collapsed.intersection(nodes):
-            nodes[shelf].setExpanded(False)
+        for shelf in expanded.intersection(nodes):
+            nodes[shelf].setExpanded(True)
+        current = nodes.get(self.group, root)
+        if current is not root and self.group != self.displayed_group:
+            self.tree.scrollToItem(current)
+        self.tree.setCurrentItem(current)
         self.shelf_nodes = nodes
         self.tree.blockSignals(False)
         self.selected_folder(self.tree.currentItem())
 
     def add_folder_mark(self, item, shelf, mark, checked, column):
-        button = QToolButton()
-        button.setObjectName("shelfMark")
-        button.setCheckable(True)
-        button.setChecked(checked)
-        button.setCursor(Qt.PointingHandCursor)
         if mark == "favorite":
             icon = glyph("favorite", "gold" if checked else "idle")
             action = "Quitar de favoritos" if checked else "Marcar como favorita"
         else:
             icon = glyph("book-read", "mint") if checked else glyph("spread")
             action = "Marcar como no leída" if checked else "Marcar como leída"
-        button.setIcon(icon)
-        button.setAccessibleName(f"{action} · {shelf}")
-        button.setToolTip(button.accessibleName())
-        button.clicked.connect(lambda enabled: self.mark_folder(shelf, mark, enabled))
-        self.tree.setItemWidget(item, column, button)
+        item.setIcon(column, icon)
+        item.setData(column, Qt.UserRole, checked)
+        item.setData(column, Qt.AccessibleTextRole, action)
+        item.setToolTip(column, f"{action} · {shelf}")
 
     def mark_folder(self, shelf, mark, enabled):
         recursive = includes_contents(self.settings, mark)
@@ -777,7 +834,7 @@ class Collection(QWidget):
             self.catalog.set_shelf_mark(shelf, mark, enabled, recursive=recursive)
         except (ValueError, sqlite3.Error) as exc:
             QMessageBox.warning(self, "Marca de carpeta", str(exc))
-        self.reload(keep_expansion=True)
+        self.reload()
         if recursive and mark == "is_read":
             self.reading_changed.emit()
 
@@ -785,6 +842,9 @@ class Collection(QWidget):
         if item is None:
             return
         self.group = item.data(0, Qt.UserRole) or ""
+        can_refresh = bool(self.group) and not self.favorites
+        self.refresh_folder_button.setEnabled(can_refresh)
+        self.refresh_folder_shortcut.setEnabled(can_refresh)
         self.folder_completion.setText(item.data(0, SHELF_COMPLETION) or "")
         self.reload_files()
 
@@ -857,6 +917,10 @@ class Collection(QWidget):
             )
         )
         self.apply_view()
+        if self.displayed_group != self.group:
+            self.icons.scrollToTop()
+            self.details.scrollToTop()
+            self.displayed_group = self.group
 
     def choose_columns(self):
         dialog = QDialog(self)
@@ -938,46 +1002,37 @@ class Collection(QWidget):
         self.timer.start(20)
 
     def load_cover(self):
-        if self.view.currentIndex() < 2 or not self.isVisible():
+        if not self.cover_loader:
+            return
+        if self.view.currentIndex() < 2 or not self.icons.isVisible():
+            self.cover_loader.cancel(self)
             return
         area = self.icons.viewport().rect()
-        for i in range(self.model.rowCount()):
-            item = self.model.item(i)
-            if item.data(Qt.UserRole + 2) or not self.icons.visualRect(item.index()).intersects(
-                area
-            ):
-                continue
-            item.setData(True, Qt.UserRole + 2)
-            path = Path(item.data())
-            try:
-                key = (str(path), path.stat().st_mtime_ns)
-                if key not in self.cover_cache:
-                    book = Book(path)
-                    try:
-                        img = book.render(0, 300, 370, False, 1).convert("RGBA")
-                        pm = QPixmap.fromImage(
-                            QImage(
-                                img.tobytes(),
-                                img.width,
-                                img.height,
-                                img.width * 4,
-                                QImage.Format_RGBA8888,
-                            ).copy()
-                        )
-                    finally:
-                        book.close()
-                    if len(self.cover_cache) >= 80:
-                        self.cover_cache.pop(next(iter(self.cover_cache)))
-                    self.cover_cache[key] = QIcon(pm)
-                item.setIcon(self.cover_cache[key])
-                item.setData(True, COVER_READY)
-            except FileNotFoundError:
-                item.setData(True, MISSING)
-                item.setToolTip(f"{path}\nClic derecho → Localizar archivo…")
-            except Exception:
-                pass
-            self.timer.start(15)
-            break
+        self.visible_covers = {
+            index.data(Qt.UserRole + 1): QPersistentModelIndex(index)
+            for row in range(self.model.rowCount())
+            if not (index := self.model.index(row, 0)).data(Qt.UserRole + 2)
+            and self.icons.visualRect(index).intersects(area)
+        }
+        self.cover_loader.request(self, self.visible_covers, self.cover_loaded)
+
+    def cover_loaded(self, path, icon, missing):
+        index = self.visible_covers.get(path)
+        if index is None or not index.isValid():
+            return
+        item = self.model.item(index.row())
+        item.setData(True, Qt.UserRole + 2)
+        if not icon.isNull():
+            item.setIcon(icon)
+            item.setData(True, COVER_READY)
+        elif missing:
+            item.setData(True, MISSING)
+            item.setToolTip(f"{path}\\nClic derecho → Localizar archivo…")
+
+    def hideEvent(self, event):
+        if self.cover_loader:
+            self.cover_loader.cancel(self)
+        super().hideEvent(event)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -1227,6 +1282,11 @@ class Collection(QWidget):
                             self.catalog.db.execute(
                                 "UPDATE library_files SET shelf=? WHERE shelf=?", (target, group)
                             )
+                expanded = self.expanded_folders()
+                self.settings.setValue(EXPANDED_FOLDERS_KEY, sorted(
+                    new + path[len(old):] if path == old or path.startswith(old + "/") else path
+                    for path in expanded
+                ))
                 self.group = new
             elif action == remove:
                 with self.catalog.db:
@@ -1354,41 +1414,41 @@ class Collection(QWidget):
             return
         root = Path(path)
         try:
-            known = {s.casefold(): s for s in self.catalog.shelves()}
-            name = root.name or root.anchor.strip("\\:").split("\\")[-1]
+            name = root.name or root.anchor.strip("\\\\:").split("\\\\")[-1]
             top = "/".join(filter(None, (self.group, folder_name(name))))
-            with self.catalog.db:
-                for directory, dirs, files in root.walk(on_error=self.raise_error):
-                    dirs[:] = [
-                        d
-                        for d in dirs
-                        if not (directory / d).is_symlink() and not (directory / d).is_junction()
-                    ]
-                    sub = directory.relative_to(root).parts
-                    shelf = "/".join((top, *sub))
-                    parent, _, leaf = shelf.rpartition("/")
-                    shelf = known.setdefault(
-                        shelf.casefold(),
-                        "/".join(filter(None, (known.get(parent.casefold(), parent), leaf))),
-                    )
-                    self.catalog.db.execute(
-                        "INSERT OR IGNORE INTO shelves(name) VALUES(?)", (shelf,)
-                    )
-                    for name in files:
-                        p = directory / name
-                        if p.suffix.lower() in FORMATS and p.is_file() and not p.is_symlink():
-                            self.catalog.db.execute(
-                                "INSERT OR IGNORE INTO library_files(path,shelf) VALUES(?,?)",
-                                (str(p.resolve()), shelf),
-                            )
+            self.catalog.scan_folders([root], top)
             self.group = ""
         except (OSError, ValueError, sqlite3.Error) as exc:
             QMessageBox.warning(self, "Importación", str(exc))
         self.reload()
 
-    @staticmethod
-    def raise_error(exc):
-        raise exc
+    def refresh_folder(self):
+        if not self.group or self.favorites:
+            return
+        title = "Recargar carpeta"
+        try:
+            sources = self.catalog.folder_sources(self.group)
+            roots = [source for source in sources if source.is_dir()]
+            unavailable = len(sources) - len(roots)
+            if not sources and (detected := self.catalog.infer_folder_source(self.group)):
+                roots = [detected]
+            if not roots:
+                location = QFileDialog.getExistingDirectory(
+                    self, f"Elige la carpeta de Windows para «{self.group.rsplit('/', 1)[-1]}»"
+                )
+                if not location:
+                    return
+                roots = [Path(location)]
+            paths = self.selected()
+            added = self.catalog.scan_folders(roots, self.group)
+            self.reload()
+            self.restore_selection(paths)
+            message = f"Títulos nuevos: {added}." if added else "No se encontraron títulos nuevos."
+            if 0 < unavailable < len(sources):
+                message += f" Ubicaciones inaccesibles: {unavailable}."
+            self.status.setText(message)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            QMessageBox.warning(self, title, str(exc))
 
     def centralize(self, *, paths=None):
         selection = paths is not None

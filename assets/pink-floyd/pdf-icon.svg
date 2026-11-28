@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Documento PDF · Prisma</title>
+  <defs>
+    <linearGradient id="paper" x2=".7" y2="1">
+      <stop stop-color="#303236"/>
+      <stop offset=".57" stop-color="#191b1e"/>
+      <stop offset="1" stop-color="#101114"/>
+    </linearGradient>
+    <linearGradient id="metal" x2=".7" y2="1">
+      <stop stop-color="#e4e3dd"/>
+      <stop offset=".56" stop-color="#b0b3b7"/>
+      <stop offset="1" stop-color="#777c85"/>
+    </linearGradient>
+  </defs>
+  <path d="M27 10h47l27 27v73a7 7 0 0 1-7 7H27a7 7 0 0 1-7-7V17a7 7 0 0 1 7-7Z"
+        fill="url(#paper)" stroke="url(#metal)" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M74 10v21a6 6 0 0 0 6 6h21Z" fill="url(#metal)" stroke="#c9cbd0" stroke-width="2" stroke-linejoin="round"/>
+  <path d="m34 62 12-4m11-16 17 29H40Z" fill="none" stroke="#e3e3e0" stroke-width="3.4" stroke-linejoin="round"/>
+  <path d="m66 56 22-8" stroke="#e77c71" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="m67 59 21-6" stroke="#e9b775" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="m69 61 19-3" stroke="#b0c58f" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="m70 63 18 0" stroke="#72b7b9" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="m71 65 17 3" stroke="#9296c7" stroke-width="2.6" stroke-linecap="round"/>
+  <path d="M37 84h46m-46 8h46m-46 8h28" fill="none" stroke="#8e9196" stroke-width="2.4" stroke-linecap="round"/>
+</svg>

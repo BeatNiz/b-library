@@ -70,10 +70,12 @@ class TutorialTests(unittest.TestCase):
         self.assertEqual(tour.index, 1)
         QTest.keyClick(tour.forward, Qt.Key_Left)
         self.assertEqual(tour.index, 0)
-        for i, (tab, anchor, _, _) in enumerate(tour.steps):
+        for i, (tab, _, _, _) in enumerate(tour.steps):
             self.app.processEvents()
             self.assertEqual(tour.index, i)
-            self.assertTrue(anchor.isVisible(), tour.title.text())
+            if callable(tab):
+                tab, _ = tab()
+            self.assertTrue(tour.anchor.isVisible(), tour.title.text())
             self.assertIs(reader.tabs.currentWidget(), tab)
             self.assertTrue(tour.rect().contains(tour.card.geometry()))
             self.assertFalse(tour.highlight.isEmpty())

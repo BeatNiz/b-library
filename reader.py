@@ -1,13 +1,13 @@
 import ctypes
-import os
 import sqlite3
-from contextlib import closing
-from tempfile import TemporaryDirectory
 import sys
 import unicodedata
 from pathlib import Path
+from functools import cached_property
 
-from PySide6.QtCore import QRectF, QEvent, QSize, Qt, QTimer, Signal
+from portable_profile import library_database, portable_root
+
+from PySide6.QtCore import QPersistentModelIndex, QRectF, QEvent, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QLinearGradient,
@@ -56,11 +56,9 @@ from authorship import CreditError, verify_credit_label, verify_executable_credi
 from books import Book
 from catalog import Catalog
 from collection import Collection
+from cover_loader import CoverLoader
 from folder_settings import SettingsDialog
-from ht_editor import LetteringEditor
 from guided_tour import GuidedTour, SEEN_KEY
-from image_converter import ImageConverter
-from pdf_editor import PdfEditor
 from theme import ButtonGlyph, apply_theme, brand_wordmark, cover_art, glyph, is_floyd
 
 
@@ -368,26 +366,6 @@ class Scenes(QFrame):
         )
 
 
-def library_database():
-    root = Path(os.environ.get("LOCALAPPDATA", Path.home()))
-    target = root / "B-Library" / "lecturas.sqlite3"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    previous = root / "B-Reader" / target.name
-    if not target.exists() and previous.is_file():
-        # Publish a complete SQLite snapshot, including committed WAL pages, on first launch.
-        with TemporaryDirectory(dir=target.parent) as temp:
-            snapshot = Path(temp) / target.name
-            with closing(sqlite3.connect(previous.as_uri() + "?mode=ro", uri=True)) as src:
-                with closing(sqlite3.connect(snapshot)) as dst:
-                    src.backup(dst)
-            try:
-                snapshot.rename(target)
-            except FileExistsError:
-                # Another Windows instance finished migration first.
-                pass
-    return target
-
-
 class Reader(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -398,7 +376,7 @@ class Reader(QMainWindow):
         self.tour = None
         self.index = 0
         self.zoom = 1.0
-        self.covers = {}
+        self.visible_seen_covers = {}
         self.draw_timer = QTimer(self, singleShot=True)
         self.draw_timer.timeout.connect(self.draw)
         self.thumb_timer = QTimer(self, singleShot=True)
@@ -441,7 +419,9 @@ class Reader(QMainWindow):
         bar.addWidget(self.settings_button)
         main.addWidget(self.bar)
         verify_credit_label(self.bar)
-        self.db = sqlite3.connect(library_database())
+        database = library_database()
+        self.db = sqlite3.connect(database)
+        self.cover_loader = CoverLoader(self, database)
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")
             self.db.execute(
@@ -459,13 +439,13 @@ class Reader(QMainWindow):
                     self.db.execute(
                         f"ALTER TABLE bookmarks ADD COLUMN {col} TEXT NOT NULL DEFAULT ''"
                     )
-        self.catalog = Catalog(self.db)
+        self.catalog = Catalog(self.db, portable_root=portable_root())
         self.stack = QStackedWidget()
         main.addWidget(self.stack)
         self.library = QWidget()
         self.tabs = QTabWidget()
         self.stack.addWidget(self.tabs)
-        self.collection = Collection(self.catalog)
+        self.collection = Collection(self.catalog, cover_loader=self.cover_loader)
         self.collection_header = Hero(self.collection.import_files, self.collection.import_folder)
         self.collection_header.resumed.connect(self.open_book)
         self.collection.layout().insertWidget(0, self.collection_header)
@@ -473,16 +453,14 @@ class Reader(QMainWindow):
         self.collection.changed.connect(self.home)
         self.collection.reading_changed.connect(self.reload_seen)
         self.tabs.addTab(self.collection, glyph("library", "active"), "Mi colección")
-        self.favorites = Collection(self.catalog, favorites=True)
+        self.favorites = Collection(self.catalog, favorites=True, cover_loader=self.cover_loader)
         self.favorites.opened.connect(self.open_book)
         self.favorites.changed.connect(self.home)
         self.favorites.reading_changed.connect(self.reload_seen)
         self.tabs.addTab(self.favorites, glyph("favorite"), "Favoritos")
         self.tabs.addTab(self.library, glyph("scenes"), "Escenas y vistos")
-        self.ht = LetteringEditor(self.collection.settings)
-        ht_index = self.tabs.addTab(self.ht, "HT")
-        # Expose the studio's page through the separate right-hand tab.
-        self.tabs.setTabVisible(ht_index, False)
+        for title in ("HT", "PE", "Conversor"):
+            self.tabs.setTabVisible(self.tabs.addTab(QWidget(), title), False)
         self.ht_tab = QPushButton("HT")
         self.ht_tab.setObjectName("studioTab")
         self.ht_tab.setIcon(glyph("edit", "mint"))
@@ -491,8 +469,6 @@ class Reader(QMainWindow):
         self.ht_tab.setAccessibleName("HT · Herramientas para Tradumaquetas")
         self.ht_tab.setToolTip(self.ht_tab.accessibleName())
         self.ht_tab.clicked.connect(self.select_studio)
-        self.pe = PdfEditor()
-        self.tabs.setTabVisible(self.tabs.addTab(self.pe, "PE"), False)
         self.pe_tab = QPushButton("PE")
         self.pe_tab.setObjectName("pdfTab")
         self.pe_tab.setIcon(glyph("details", "active"))
@@ -501,8 +477,6 @@ class Reader(QMainWindow):
         self.pe_tab.setAccessibleName("PE · PDF Editor")
         self.pe_tab.setToolTip(self.pe_tab.accessibleName())
         self.pe_tab.clicked.connect(self.select_pdf_editor)
-        self.converter = ImageConverter()
-        self.tabs.setTabVisible(self.tabs.addTab(self.converter, "Conversor"), False)
         self.converter_tab = QPushButton("Conversor")
         self.converter_tab.setObjectName("converterTab")
         self.converter_tab.setIcon(glyph("transfer"))
@@ -573,7 +547,7 @@ class Reader(QMainWindow):
             shortcut = QShortcut(QKeySequence(key), self)
             shortcut.activated.connect(fn)
             self.shortcuts.append(shortcut)
-        self.home()
+        self.home(initial=True)
 
     def build_reader(self):
         self.reading = QWidget()
@@ -650,7 +624,7 @@ class Reader(QMainWindow):
         self.progress.setTextVisible(False)
         layout.addWidget(self.progress)
 
-    def home(self):
+    def home(self, *, initial=False):
         if self.isFullScreen():
             self.fullscreen()
         if self.book:
@@ -659,8 +633,9 @@ class Reader(QMainWindow):
         self.thumb_timer.stop()
         self.draw_timer.stop()
         self.stack.setCurrentWidget(self.tabs)
-        self.collection.reload()
-        self.favorites.reload()
+        if not initial:
+            self.collection.reload()
+            self.favorites.reload()
         self.update_library_bar()
         for b in (self.home_button, self.full_button):
             b.hide()
@@ -693,6 +668,32 @@ class Reader(QMainWindow):
     def tutorial_finished(self):
         self.tour = None
 
+    def add_specialist(self, widget, title):
+        index = next(i for i in range(self.tabs.count()) if self.tabs.tabText(i) == title)
+        placeholder = self.tabs.widget(index)
+        self.tabs.removeTab(index)
+        placeholder.deleteLater()
+        self.tabs.setTabVisible(self.tabs.insertTab(index, widget, title), False)
+        return widget
+
+    @cached_property
+    def ht(self):
+        from ht_editor import LetteringEditor
+
+        return self.add_specialist(LetteringEditor(self.collection.settings), "HT")
+
+    @cached_property
+    def pe(self):
+        from pdf_editor import PdfEditor
+
+        return self.add_specialist(PdfEditor(), "PE")
+
+    @cached_property
+    def converter(self):
+        from image_converter import ImageConverter
+
+        return self.add_specialist(ImageConverter(), "Conversor")
+
     def select_studio(self):
         self.tabs.setCurrentWidget(self.ht)
         self.ht_tab.setChecked(True)
@@ -719,10 +720,10 @@ class Reader(QMainWindow):
 
     def update_library_bar(self):
         current = self.tabs.currentWidget()
-        specialist = current in (self.ht, self.pe, self.converter)
-        self.converter_tab.setChecked(current is self.converter)
-        self.ht_tab.setChecked(current is self.ht)
-        self.pe_tab.setChecked(current is self.pe)
+        specialist = current in (self.__dict__.get('ht'), self.__dict__.get('pe'), self.__dict__.get('converter'))
+        self.converter_tab.setChecked(current is self.__dict__.get('converter'))
+        self.ht_tab.setChecked(current is self.__dict__.get('ht'))
+        self.pe_tab.setChecked(current is self.__dict__.get('pe'))
         self.pick_button.setVisible(not specialist)
         self.transfer.setVisible(not specialist)
         section = self.tabs.tabText(self.tabs.currentIndex()) if specialist else "Biblioteca"
@@ -732,6 +733,8 @@ class Reader(QMainWindow):
         for i, symbol in enumerate(("library", "favorite", "scenes")):
             self.tabs.setTabIcon(i, glyph(symbol, "active" if index == i else "idle"))
         tab = self.tabs.widget(index)
+        if tab is not self.library:
+            self.cover_loader.cancel(self)
         if not self.book:
             self.update_library_bar()
         if self.tour is not None:
@@ -768,29 +771,23 @@ class Reader(QMainWindow):
 
     def seen_cover(self):
         if not self.seen.isVisible():
+            self.cover_loader.cancel(self)
             return
         item = self.seen.itemAt(2, 2) or self.seen.topLevelItem(0)
+        self.visible_seen_covers.clear()
         while item and self.seen.visualItemRect(item).intersects(self.seen.viewport().rect()):
             if not item.data(0, Qt.UserRole + 1):
-                item.setData(0, Qt.UserRole + 1, True)
                 path = item.data(0, Qt.UserRole)
-                try:
-                    key = (path, Path(path).stat().st_mtime_ns)
-                    if key not in self.covers:
-                        book = Book(path)
-                        try:
-                            icon = QIcon(pixmap(book.thumbnail(0)))
-                        finally:
-                            book.close()
-                        if len(self.covers) >= 40:
-                            self.covers.pop(next(iter(self.covers)))
-                        self.covers[key] = icon
-                    item.setIcon(0, self.covers[key])
-                except Exception:
-                    pass
-                self.cover_timer.start(15)
-                return
+                self.visible_seen_covers[path] = QPersistentModelIndex(self.seen.indexFromItem(item))
             item = self.seen.itemBelow(item)
+        self.cover_loader.request(self, self.visible_seen_covers, self.seen_cover_loaded)
+
+    def seen_cover_loaded(self, path, icon, _missing):
+        index = self.visible_seen_covers.get(path)
+        if index is not None and index.isValid():
+            index.model().setData(index, True, Qt.UserRole + 1)
+            if not icon.isNull():
+                index.model().setData(index, icon, Qt.DecorationRole)
 
     def update_seen_actions(self):
         count = len(self.seen.selectedItems())
@@ -858,7 +855,7 @@ class Reader(QMainWindow):
             self.reload_scenes()
 
     def pick(self):
-        if not self.book and self.tabs.currentWidget() in (self.ht, self.pe, self.converter):
+        if not self.book and self.tabs.currentWidget() in (self.__dict__.get('ht'), self.__dict__.get('pe'), self.__dict__.get('converter')):
             self.tabs.currentWidget().pick()
             return
         path, _ = QFileDialog.getOpenFileName(
@@ -1162,7 +1159,7 @@ class Reader(QMainWindow):
                 self.reload_scenes()
 
     def jump(self):
-        if not self.book and self.tabs.currentWidget() is self.pe:
+        if not self.book and self.tabs.currentWidget() is self.__dict__.get('pe'):
             self.pe.number.setFocus()
             self.pe.number.selectAll()
             return
@@ -1174,11 +1171,11 @@ class Reader(QMainWindow):
                 self.go(value - 1)
 
     def focus_search(self):
-        if not self.book and self.tabs.currentWidget() is self.pe:
+        if not self.book and self.tabs.currentWidget() is self.__dict__.get('pe'):
             self.pe.query.setFocus()
             self.pe.query.selectAll()
             return
-        if not self.book and self.tabs.currentWidget() in (self.ht, self.converter):
+        if not self.book and self.tabs.currentWidget() in (self.__dict__.get('ht'), self.__dict__.get('converter')):
             return
         if not self.book:
             if self.tabs.currentWidget() in (self.collection, self.favorites):
@@ -1241,13 +1238,13 @@ class Reader(QMainWindow):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
-        if not self.book and self.tabs.currentWidget() is self.converter:
+        if not self.book and self.tabs.currentWidget() is self.__dict__.get('converter'):
             self.converter.add_paths([u.toLocalFile() for u in event.mimeData().urls() if u.isLocalFile()])
             event.acceptProposedAction()
             return
         for url in event.mimeData().urls():
             if url.isLocalFile():
-                if not self.book and self.tabs.currentWidget() in (self.ht, self.pe):
+                if not self.book and self.tabs.currentWidget() in (self.__dict__.get('ht'), self.__dict__.get('pe')):
                     self.tabs.currentWidget().open_document(url.toLocalFile())
                 else:
                     self.open_book(url.toLocalFile())
@@ -1255,14 +1252,19 @@ class Reader(QMainWindow):
                 break
 
     def closeEvent(self, event):
-        if not self.ht.may_leave() or not self.pe.may_leave():
+        editors = [self.__dict__[name] for name in ("ht", "pe") if name in self.__dict__]
+        if any(not editor.may_leave() for editor in editors):
             event.ignore()
             return
         if self.tour is not None:
             self.tour.finish()
-        self.ht.release()
-        self.pe.release()
-        self.converter.release()
+        for name in ("ht", "pe", "converter"):
+            if name in self.__dict__:
+                self.__dict__[name].release()
+        self.collection.timer.stop()
+        self.favorites.timer.stop()
+        self.cover_timer.stop()
+        self.cover_loader.close()
         self.draw_timer.stop()
         self.thumb_timer.stop()
         if self.book:
@@ -1271,8 +1273,35 @@ class Reader(QMainWindow):
         super().closeEvent(event)
 
 
+def set_native_window_icons(window):
+    # WM_GETICON is used by Windows independently of the Qt application icon.
+    kernel = ctypes.WinDLL("kernel32")
+    user = ctypes.WinDLL("user32")
+    kernel.GetModuleHandleW.restype = ctypes.c_void_p
+    module = kernel.GetModuleHandleW(None)
+    user.LoadImageW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint,
+                                ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+    user.LoadImageW.restype = ctypes.c_void_p
+    user.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t]
+    hwnd = int(window.winId())
+    for kind, width, height in ((0, 49, 50), (1, 11, 12)):
+        # Resource 1 is the application's embedded icon group. LR_SHARED keeps
+        # the handle valid for the lifetime of the process.
+        icon = user.LoadImageW(module, 1, 1, user.GetSystemMetrics(width),
+                               user.GetSystemMetrics(height), 0x8000)
+        if icon:
+            user.SendMessageW(hwnd, 0x0080, kind, icon)
+
+
 def main(pink_floyd=False):
-    if sys.platform == "win32":
+    if len(sys.argv) == 3 and sys.argv[1] == "--cover-worker":
+        from cover_worker import run
+
+        return run(sys.argv[2])
+
+    # Portable builds have separate branded executables. Let Explorer use the
+    # executable's own shell identity and embedded icon, even after relocation.
+    if sys.platform == "win32" and not getattr(sys, "frozen", False):
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
             "BeatNiz.BLibrary.PinkFloyd" if pink_floyd else "BeatNiz.BLibrary"
         )
@@ -1283,12 +1312,30 @@ def main(pink_floyd=False):
         if sys.platform == "win32" and getattr(sys, "frozen", False):
             verify_executable_credit(sys.executable)
         window = Reader()
+        window.setWindowIcon(app.windowIcon())
     except CreditError:
         QMessageBox.critical(None, "Crédito de autoría no válido",
                              "No se pudo verificar el crédito de BeatNiz. "
                              "Vuelve a abrir B-Library desde una copia original.")
         return 1
+    except (OSError, sqlite3.Error) as exc:
+        QMessageBox.critical(None, "No se pudo abrir la biblioteca",
+                             f"Comprueba que la carpeta de datos permita escritura.\n\n{exc}")
+        return 1
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        from win32com.propsys import propsys, pscon
+        store = propsys.SHGetPropertyStoreForWindow(int(window.winId()))
+        for key, value in (
+            (pscon.PKEY_AppUserModel_RelaunchCommand, f'"{sys.executable}"'),
+            (pscon.PKEY_AppUserModel_RelaunchDisplayNameResource, "B-Library"),
+            (pscon.PKEY_AppUserModel_RelaunchIconResource, f"{sys.executable},0"),
+            (pscon.PKEY_AppUserModel_ID, "BeatNiz.BLibrary.Portable." + ("Prisma" if pink_floyd else "Astro")),
+        ):
+            store.SetValue(key, propsys.PROPVARIANTType(value))
+        store.Commit()
     window.show()
+    if sys.platform == "win32" and getattr(sys, "frozen", False):
+        set_native_window_icons(window)
     if len(sys.argv) > 1:
         window.open_book(sys.argv[1])
     QTimer.singleShot(0, window.offer_tutorial)

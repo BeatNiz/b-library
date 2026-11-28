@@ -115,6 +115,14 @@ El zoom se aplica sobre el ajuste elegido. En los cómics se ordenan las imágen
 
 ## Generar el ejecutable
 
+### Carpeta portable (Windows x64)
+
+Ejecuta `powershell -ExecutionPolicy Bypass -File .\build.ps1 -Portable`. La entrega queda en **dist\B-Library Portable**. Abre **B-Library.exe** para Astro Skull o **B-Library-var.exe** para Prisma. Ambos lanzadores comparten las dependencias en **_internal** y el perfil en **Datos**. Puedes copiar la carpeta completa a una memoria USB y abrir cualquiera de los dos en otro equipo Windows x64 con permiso de escritura.
+
+La primera vez que abres la carpeta portable, B-Library copia la biblioteca y los ajustes existentes del equipo, si los encuentra. A partir de entonces guarda ahí el avance, favoritos, marcadores y preferencias. Para llevar tus libros contigo, cierra la lectura y usa **Importar / Exportar → Centralizar en…** para moverlos a una subcarpeta **Libros** dentro de la carpeta portable, o copia allí los archivos nuevos antes de importarlos. Los libros externos conservan sus rutas originales. Cierra ambos lanzadores antes de mover la carpeta o expulsar la unidad.
+
+### Ejecutable de un solo archivo
+
 En Windows x64 con Python 3.13 y UnRAR de RARLAB, ejecuta desde esta carpeta con PowerShell:
 
 ```powershell

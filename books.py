@@ -7,8 +7,6 @@ import zipfile
 from collections import OrderedDict
 from pathlib import Path
 
-import pypdfium2 as pdfium
-import rarfile
 from PIL import Image, ImageOps
 
 IMAGE_TYPES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
@@ -34,10 +32,14 @@ class Book:
         self.path = Path(path).resolve()
         self.pdf = self.path.suffix.lower() == ".pdf"
         if self.pdf:
+            import pypdfium2 as pdfium
+
             self.source = pdfium.PdfDocument(self.path)
         elif self.path.suffix.lower() == ".cbz":
             self.source = zipfile.ZipFile(self.path)
         elif self.path.suffix.lower() == ".cbr":
+            import rarfile
+
             if tool := find_unrar():
                 rarfile.UNRAR_TOOL = tool
             self.source = rarfile.RarFile(self.path)
@@ -80,11 +82,14 @@ class Book:
         # The sidebar retains its visible photos separately from full-size pages.
         return self._render(index, 94, 102, False, 1)
 
+    def cover(self):
+        return self._render(0, 300, 370, False, 1, jpeg_preview=True)
+
     def editing_page(self, index):
         # A fixed working resolution keeps lettering independent of window size and zoom.
         return self._render(index, 0, 0, False, 1, fixed_scale=2 if self.pdf else 1)
 
-    def _render(self, index, width, height, fit_width, zoom, fixed_scale=None):
+    def _render(self, index, width, height, fit_width, zoom, fixed_scale=None, jpeg_preview=False):
         def scale(w, h):
             fit = fixed_scale or (width / w if fit_width else min(width / w, height / h))
             return min(fit * zoom, math.sqrt(12_000_000 / (w * h)), 16000 / max(w, h))
@@ -105,6 +110,10 @@ class Book:
         with self.source.open(entry) as stream, Image.open(stream) as original:
             if original.width * original.height > 80_000_000:
                 raise ValueError("La resolución de esta imagen es demasiado grande.")
+            if jpeg_preview and original.format == "JPEG":
+                # JPEG can decode at a reduced resolution before allocating a full image.
+                side = max(width, height)
+                original.draft("RGB", (side, side))
             image = ImageOps.exif_transpose(original).convert("RGB")
         factor = scale(*image.size)
         if factor == 1:

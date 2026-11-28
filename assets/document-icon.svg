@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Documento Astro Skull</title>
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2=".8" y2="1">
+      <stop stop-color="#273340"/>
+      <stop offset=".55" stop-color="#171e2b"/>
+      <stop offset="1" stop-color="#0d1420"/>
+    </linearGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2=".7" y2="1">
+      <stop stop-color="#e4ceb0"/>
+      <stop offset=".56" stop-color="#bfa17e"/>
+      <stop offset="1" stop-color="#987258"/>
+    </linearGradient>
+    <linearGradient id="eclipse" x1="0" y1="0" x2="1" y2=".56">
+      <stop stop-color="#8c483e"/>
+      <stop offset=".53" stop-color="#d07855"/>
+      <stop offset="1" stop-color="#f4cf9d"/>
+    </linearGradient>
+    <linearGradient id="orbit" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#517c77"/>
+      <stop offset=".55" stop-color="#9cc4b1"/>
+      <stop offset="1" stop-color="#689e96"/>
+    </linearGradient>
+  </defs>
+  <path d="M27 9h47l29 29v73q0 8-8 8H27q-8 0-8-8V17q0-8 8-8Z"
+        fill="url(#paper)" stroke="url(#metal)" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M74 9v23a6 6 0 0 0 6 6h23Z" fill="url(#metal)" stroke="#d2b38e" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M33 28h22m-22 72h26m8 0h20" fill="none" stroke="#ab927b" stroke-width="3" stroke-linecap="round"/>
+  <path d="M31 79c-4-6 6-18 22-28 17-10 34-15 39-9"
+        fill="none" stroke="#3c6968" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="60" cy="63" r="22" fill="url(#eclipse)"/>
+  <circle cx="55" cy="59" r="18.5" fill="#141c29"/>
+  <path d="M31 79c4 6 21 2 39-8 16-10 26-23 22-29"
+        fill="none" stroke="url(#orbit)" stroke-width="4.6" stroke-linecap="round"/>
+</svg>

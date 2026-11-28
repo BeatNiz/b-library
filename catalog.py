@@ -102,11 +102,23 @@ def contents_hash(path):
 
 
 class Catalog:
-    def __init__(self, db):
+    def __init__(self, db, *, portable_root=None):
         self.db = db
         with db:
             db.execute("BEGIN IMMEDIATE")
             db.execute("CREATE TABLE IF NOT EXISTS shelves(name TEXT PRIMARY KEY COLLATE NOCASE)")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS shelf_sources("
+                "shelf TEXT COLLATE NOCASE, path TEXT COLLATE NOCASE, PRIMARY KEY(shelf,path))"
+            )
+            db.execute(
+                "CREATE TRIGGER IF NOT EXISTS rename_shelf_sources AFTER UPDATE OF name ON shelves "
+                "BEGIN UPDATE shelf_sources SET shelf=NEW.name WHERE shelf=OLD.name; END"
+            )
+            db.execute(
+                "CREATE TRIGGER IF NOT EXISTS remove_shelf_sources AFTER DELETE ON shelves "
+                "BEGIN DELETE FROM shelf_sources WHERE shelf=OLD.name; END"
+            )
             db.execute(
                 "CREATE TABLE IF NOT EXISTS library_files(path TEXT PRIMARY KEY COLLATE NOCASE, shelf TEXT NOT NULL)"
             )
@@ -165,6 +177,9 @@ class Catalog:
                     f"UPDATE {table} SET completed_at=CASE WHEN NEW.{state}={finished} THEN unixepoch() END "
                     "WHERE rowid=NEW.rowid; END"
                 )
+            if portable_root is not None:
+                from portable_profile import relocate_catalog
+                relocate_catalog(db, portable_root)
         self.recover()
 
     def shelves(self):
@@ -229,6 +244,76 @@ class Catalog:
                     "INSERT OR IGNORE INTO library_files(path,shelf) VALUES(?,?)",
                     (str(path), shelf),
                 )
+
+    def folder_sources(self, shelf):
+        rows = self.db.execute("SELECT path FROM shelf_sources WHERE shelf=?", (shelf,)).fetchall()
+        return [Path(path) for (path,) in rows]
+
+    def infer_folder_source(self, shelf):
+        """Detect a legacy imported directory from the matching portion of its virtual tree."""
+        target = shelf.split("/")
+        candidates = set()
+        visited = set()
+        for path, group in self.files():
+            assigned = group.split("/")
+            common = 0
+            for left, right in zip(target, assigned):
+                if left.casefold() != right.casefold():
+                    break
+                common += 1
+            if not common:
+                continue
+            directory = Path(path).parent
+            matched = len(assigned)
+            for component in reversed(assigned):
+                if directory.name.casefold() != component.casefold():
+                    break
+                directory = directory.parent
+                matched -= 1
+            if matched < common:
+                candidate = directory.joinpath(*target[matched:])
+                if candidate in visited:
+                    continue
+                visited.add(candidate)
+                if candidate.is_dir() and not candidate.is_symlink() and not candidate.is_junction():
+                    candidates.add(candidate.resolve())
+                    if len(candidates) > 1:
+                        return None
+        return next(iter(candidates), None)
+
+    def scan_folders(self, roots, shelf):
+        known = {name.casefold(): name for name in self.shelves()}
+        added = 0
+
+        def fail(error):
+            raise error
+
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            for root in roots:
+                root = root.resolve(strict=True)
+                if not root.is_dir():
+                    raise ValueError(f"No se puede abrir la carpeta: {root}")
+                for directory, dirs, files in root.walk(on_error=fail):
+                    dirs[:] = [name for name in dirs if not (directory / name).is_symlink()
+                               and not (directory / name).is_junction()]
+                    group = "/".join((shelf, *directory.relative_to(root).parts))
+                    parent, _, leaf = group.rpartition("/")
+                    group = known.setdefault(
+                        group.casefold(),
+                        "/".join(filter(None, (known.get(parent.casefold(), parent), leaf))),
+                    )
+                    self.db.execute("INSERT OR IGNORE INTO shelves(name) VALUES(?)", (group,))
+                    self.db.execute("INSERT OR IGNORE INTO shelf_sources VALUES(?,?)",
+                                    (group, str(directory)))
+                    for name in files:
+                        path = directory / name
+                        if path.suffix.lower() in FORMATS and path.is_file() and not path.is_symlink():
+                            added += self.db.execute(
+                                "INSERT OR IGNORE INTO library_files(path,shelf) VALUES(?,?)",
+                                (str(path), group),
+                            ).rowcount
+        return added
 
     def assign(self, paths, shelf):
         with self.db:

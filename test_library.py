@@ -41,6 +41,61 @@ from library_backup import export_library, read_backup, match_locations, restore
 
 
 class ProfileMigrationTests(unittest.TestCase):
+    def test_portable_profile_survives_copy_and_rebases_only_internal_books(self):
+        from catalog import Catalog
+        from portable_profile import relocate_catalog
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            first = base / "Portátil"
+            moved = base / "Otra unidad" / "Colección"
+            external = base / "Portátil externo" / "Ajeno.pdf"
+            local_book = first / "Libros" / "Número 1.cbz"
+            new_book = moved / "Libros" / local_book.name
+            local_db = base / "perfil" / "B-Library" / "lecturas.sqlite3"
+            local_db.parent.mkdir(parents=True)
+            with closing(sqlite3.connect(local_db)) as installed:
+                installed.execute("CREATE TABLE recent(path TEXT PRIMARY KEY,page INTEGER,used INTEGER)")
+                installed.executemany("INSERT INTO recent VALUES(?,3,1)",
+                                      [(str(local_book),), (str(external),)])
+                installed.commit()
+            prefs = QSettings(str(base / "local.ini"), QSettings.IniFormat)
+            prefs.setValue("catalog/view", "Detalles")
+            make_settings = QSettings
+            def settings(store, app):
+                return prefs if store == "BeatNiz" else make_settings(store, app)
+            with (patch.dict(os.environ, LOCALAPPDATA=str(local_db.parents[1])),
+                  patch("portable_profile.portable_root", return_value=first),
+                  patch("portable_profile.QSettings", wraps=QSettings) as factory):
+                factory.side_effect = settings
+                factory.IniFormat, factory.NoError = QSettings.IniFormat, QSettings.NoError
+                dbfile = library_database()
+            self.assertEqual(dbfile, first / "Datos" / local_db.name)
+            ini = QSettings(str(dbfile.with_name("ajustes.ini")), QSettings.IniFormat)
+            self.assertEqual(ini.value("catalog/view"), "Detalles")
+            del ini
+            with closing(sqlite3.connect(dbfile)) as db:
+                db.execute("CREATE TABLE bookmarks(path TEXT,page INTEGER,name TEXT,tags TEXT,PRIMARY KEY(path,page))")
+                db.execute("CREATE TABLE reading_modes(path TEXT PRIMARY KEY,manga INTEGER,spread INTEGER)")
+                db.execute("INSERT INTO bookmarks VALUES(?,3,'Escena','Luna')", (str(local_book),))
+                db.execute("INSERT INTO reading_modes VALUES(?,1,1)", (str(local_book),))
+                db.commit()
+                Catalog(db, portable_root=first).set_favorite([local_book], True)
+            moved.parent.mkdir()
+            first.rename(moved)
+            with (patch("portable_profile.portable_root", return_value=moved),
+                  patch("portable_profile.QSettings", side_effect=AssertionError("leyó el registro")),
+                  closing(sqlite3.connect(library_database())) as db):
+                Catalog(db, portable_root=moved)
+                self.assertEqual(db.execute("SELECT path FROM library_files WHERE favorite=1").fetchone(), (str(new_book),))
+                self.assertEqual(db.execute("SELECT path,name,tags FROM bookmarks").fetchone(), (str(new_book),"Escena","Luna"))
+                self.assertEqual(db.execute("SELECT * FROM reading_modes").fetchone(), (str(new_book),1,1))
+                self.assertEqual(set(db.execute("SELECT path,page FROM recent")), {(str(new_book),3),(str(external),3)})
+                with db:
+                    relocate_catalog(db, moved)
+            with closing(sqlite3.connect(local_db)) as original:
+                self.assertIn((str(local_book),), original.execute("SELECT path FROM recent"))
+
     def test_migrate_committed_history_once(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, LOCALAPPDATA=temp):
             old = Path(temp) / "B-Reader" / "lecturas.sqlite3"
@@ -80,6 +135,94 @@ class LibraryTests(unittest.TestCase):
         self.enterContext(patch("collection.QSettings", return_value=prefs))
         self.window = Reader()
         self.addCleanup(self.window.close)
+
+    def test_folder_expansion_survives_reload_and_restart(self):
+        panel = self.window.collection
+        catalog = panel.catalog
+        parent = catalog.add_shelf("", "Serie")
+        branch = catalog.add_shelf(parent, "Extras")
+        catalog.add_shelf(branch, "Bocetos")
+        other = catalog.add_shelf("", "Manga")
+        catalog.add_shelf(other, "Tomo")
+        panel.reload()
+        self.assertTrue(panel.shelf_nodes[""].isExpanded())
+        self.assertFalse(panel.shelf_nodes[parent].isExpanded())
+        self.assertFalse(panel.shelf_nodes[other].isExpanded())
+
+        panel.shelf_nodes[parent].setExpanded(True)
+        panel.shelf_nodes[branch].setExpanded(True)
+        panel.shelf_nodes[parent].setExpanded(False)
+        panel.shelf_nodes[other].setExpanded(True)
+        panel.reload()
+        self.assertFalse(panel.shelf_nodes[parent].isExpanded())
+        self.assertTrue(panel.shelf_nodes[other].isExpanded())
+        panel.settings.sync()
+
+        saved = QSettings(panel.settings.fileName(), QSettings.IniFormat)
+        with patch("collection.QSettings", return_value=saved):
+            reopened = Collection(catalog)
+        self.addCleanup(reopened.close)
+        self.assertFalse(reopened.shelf_nodes[parent].isExpanded())
+        self.assertTrue(reopened.shelf_nodes[other].isExpanded())
+        reopened.shelf_nodes[parent].setExpanded(True)
+        self.assertTrue(reopened.shelf_nodes[branch].isExpanded())
+
+    def test_collection_loads_cover_from_worker_and_reuses_disk_cache(self):
+        from cover_worker import cached_cover
+
+        panel = self.window.collection
+        book = self.root / "Portada.cbz"
+        image = io.BytesIO()
+        Image.new("RGB", (120, 180), "red").save(image, "JPEG")
+        with zipfile.ZipFile(book, "w") as archive:
+            archive.writestr("01.jpg", image.getvalue())
+        panel.catalog.add([book])
+        panel.reload()
+        self.window.show()
+        from collection import COVER_READY
+
+        for _ in range(100):
+            if panel.model.item(0).data(COVER_READY):
+                break
+            QTest.qWait(50)
+        self.assertTrue(panel.model.item(0).data(COVER_READY))
+        cache = book.parent / "B-Library" / "portadas.sqlite3"
+        with closing(sqlite3.connect(cache)) as db:
+            with patch("cover_worker.render_cover", side_effect=AssertionError("render redundante")):
+                self.assertTrue(cached_cover(db, book))
+            with book.open("ab") as stream:
+                stream.write(b"revision")
+            with patch("cover_worker.render_cover", return_value=b"new") as render:
+                self.assertEqual(cached_cover(db, book), b"new")
+            render.assert_called_once_with(book)
+
+    def test_open_folder_starts_at_first_title_in_every_view(self):
+        w = self.window
+        panel = w.collection
+        folders = [w.catalog.add_shelf("", name) for name in ("Primera", "Segunda")]
+        for folder in folders:
+            books = [self.root / f"{folder}-{i:03}.cbz" for i in range(80)]
+            for book in books:
+                book.touch()
+            w.catalog.add(books, folder)
+        w.home()
+        w.show()
+        for mode in range(panel.view.count()):
+            with self.subTest(mode=panel.view.itemText(mode)):
+                panel.view.setCurrentIndex(mode)
+                panel.tree.setCurrentItem(panel.shelf_nodes[folders[0]])
+                self.app.processEvents()
+                view = panel.stack.currentWidget()
+                view.scrollToBottom()
+                bar = view.verticalScrollBar()
+                self.assertGreater(bar.value(), bar.minimum())
+                item = panel.shelf_nodes[folders[1]]
+                QTest.mouseClick(panel.tree.viewport(), Qt.LeftButton,
+                                 pos=panel.tree.visualItemRect(item).center())
+                self.app.processEvents()
+                self.assertEqual(panel.group, folders[1])
+                self.assertEqual(bar.value(), bar.minimum())
+                self.assertTrue(view.visualRect(panel.model.index(0, 0)).intersects(view.viewport().rect()))
 
     def test_batch_marks_across_views_filters_and_favorites(self):
         collection = self.window.collection
@@ -213,6 +356,67 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual([path for path, _ in self.window.catalog.files()], [str(paths[2])])
         self.assertTrue(all(path.exists() for path in paths))
 
+    def test_refresh_empty_imported_folder_by_button_and_f5(self):
+        panel = self.window.collection
+        root = self.root / "Serie"
+        empty = root / "Extras"
+        empty.mkdir(parents=True)
+        (empty / "Paquete.zip").touch()
+        with patch.object(QFileDialog, "getExistingDirectory", return_value=str(root)):
+            panel.import_folder()
+        shelf = "Serie/Extras"
+        self.assertEqual(panel.catalog.folder_sources(shelf), [empty])
+        panel.tree.setCurrentItem(panel.shelf_nodes[shelf])
+        (empty / "Nuevo.cbr").touch()
+        panel.refresh_folder_button.click()
+        self.assertEqual(panel.group, shelf)
+        self.assertEqual(panel.model.rowCount(), 1)
+
+        (empty / "Otro.cbz").touch()
+        (empty / "Secuela").mkdir()
+        (empty / "Secuela" / "Tomo.pdf").touch()
+        self.window.show()
+        panel.title_query.setFocus()
+        self.app.processEvents()
+        QTest.keyClick(panel.title_query, Qt.Key_F5)
+        self.assertEqual(panel.group, shelf)
+        self.assertEqual(panel.model.rowCount(), 2)
+        self.assertEqual(dict(panel.catalog.files())[str(empty / "Secuela" / "Tomo.pdf")], shelf + "/Secuela")
+
+    def test_refresh_legacy_empty_folder_from_sibling_or_user_choice(self):
+        panel = self.window.collection
+        catalog = panel.catalog
+        parent = catalog.add_shelf("", "Cómics")
+        sibling = catalog.add_shelf(parent, "Anterior")
+        empty = catalog.add_shelf(parent, "Extraído")
+        physical = self.root / "Cómics"
+        for folder in ("Anterior", "Extraído"):
+            (physical / folder).mkdir(parents=True)
+        old = physical / "Anterior" / "Uno.cbr"
+        old.touch()
+        catalog.add([old], sibling)
+        new = physical / "Extraído" / "Nuevo.cbr"
+        new.touch()
+        panel.reload()
+        panel.tree.setCurrentItem(panel.shelf_nodes[empty])
+        with patch.object(QFileDialog, "getExistingDirectory") as chooser:
+            panel.refresh_folder()
+            chooser.assert_not_called()
+        self.assertEqual(dict(catalog.files())[str(new)], empty)
+        self.assertEqual(catalog.folder_sources(empty), [new.parent])
+
+        manual = catalog.add_shelf("", "Virtual")
+        custom = self.root / "Ubicación distinta"
+        custom.mkdir()
+        title = custom / "Manual.pdf"
+        title.touch()
+        panel.reload()
+        panel.tree.setCurrentItem(panel.shelf_nodes[manual])
+        with patch.object(QFileDialog, "getExistingDirectory", return_value=str(custom)) as chooser:
+            panel.refresh_folder()
+            chooser.assert_called_once()
+        self.assertEqual(dict(catalog.files())[str(title)], manual)
+
     def test_recursive_import_and_independent_favorites(self):
         root = self.root / "Serie"
         deepest = root / "Extras" / "Más"
@@ -255,6 +459,42 @@ class LibraryTests(unittest.TestCase):
         tabs.setCurrentWidget(collection)
         self.assertEqual(collection.model.rowCount(), 3)
 
+    def test_pointer_over_folder_marks_keeps_selection_until_click(self):
+        w = self.window
+        panel = w.collection
+        tree = panel.tree
+        first = w.catalog.add_shelf("", "Uno")
+        other = w.catalog.add_shelf("", "Dos")
+        w.home()
+        w.show()
+        self.app.processEvents()
+
+        def folder_rect(shelf):
+            return tree.visualRect(tree.indexFromItem(panel.shelf_nodes[shelf], 0))
+
+        def click_folder(shelf):
+            QTest.mouseClick(tree.viewport(), Qt.LeftButton, pos=folder_rect(shelf).center())
+
+        def marks():
+            return next((fav, read) for name, _, fav, read in w.catalog.shelf_entries()
+                        if name == other)
+
+        click_folder(first)
+        for column in (1, 2):
+            pos = tree.visualRect(tree.indexFromItem(panel.shelf_nodes[other], column)).center()
+            QTest.mouseMove(tree.viewport(), pos)
+            QTest.qWait(450)
+            self.assertEqual(panel.group, first)
+            self.assertEqual(tree.selectedItems(), [panel.shelf_nodes[first]])
+            self.assertEqual(marks(), (0, 0))
+        for column, expected in ((1, (1, 0)), (2, (1, 1))):
+            pos = tree.visualRect(tree.indexFromItem(panel.shelf_nodes[other], column)).center()
+            QTest.mouseClick(tree.viewport(), Qt.LeftButton, pos=pos)
+            self.assertEqual(panel.group, first)
+            self.assertEqual(marks(), expected)
+        click_folder(other)
+        self.assertEqual(panel.group, other)
+
     def test_folder_marks_and_settings(self):
         w = self.window
         c, fav = w.collection, w.favorites
@@ -272,7 +512,9 @@ class LibraryTests(unittest.TestCase):
         self.app.processEvents()
 
         def click(panel, shelf, column):
-            QTest.mouseClick(panel.tree.itemWidget(panel.shelf_nodes[shelf], column), Qt.LeftButton)
+            tree = panel.tree
+            pos = tree.visualRect(tree.indexFromItem(panel.shelf_nodes[shelf], column)).center()
+            QTest.mouseClick(tree.viewport(), Qt.LeftButton, pos=pos)
 
         def marks():
             return {s: (fav, read) for s, _, fav, read in w.catalog.shelf_entries()}

@@ -171,8 +171,10 @@ QTreeView::item,QListWidget::item {padding:4px 2px;min-height:20px;}
 QTreeView::item:hover,QListView::item:hover {background:#29343e;}
 QTreeView::item:selected,QListView::item:selected {background:#4b3a2f;color:#ffe1b8;}
 QToolButton#shelfMark {background:transparent;border:1px solid transparent;border-radius:4px;padding:0;min-height:18px;}
-QToolButton#shelfMark:hover,QToolButton#shelfMark:focus {background:#383a40;border-color:#ad9275;}
+QToolButton#shelfMark:focus {border-color:#ad9275;}
+QToolButton#shelfMark:pressed {background:#383a40;border-color:#ad9275;}
 QTreeWidget#folderTree {border:none;background:transparent;padding:0;}
+QTreeWidget#folderTree::item:!selected:hover {background:transparent;}
 QHeaderView::section {background:#202732;color:#bdc6ce;border:0;border-bottom:1px solid #35404a;padding:6px;font-weight:600;}
 QMenu,QComboBox QAbstractItemView,QToolTip {background:#222a34;color:#eee9df;border:1px solid #535b62;padding:4px;}
 QMenu::item {padding:7px 18px;} QMenu::item:selected {background:#504031;color:#ffe5c1;}

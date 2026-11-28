@@ -23,6 +23,10 @@ def tour_steps(reader):
             (None, reader.home_button, "Vuelve a tu biblioteca", "Biblioteca te devuelve a la colección. Tu posición queda guardada para la próxima lectura."),
         ]
     collection = reader.collection
+    def pdf_step():
+        editor = reader.pe
+        return editor, editor.open_button if editor.doc is not None else editor.start_button
+
     return [
         (collection, reader.collection_header.import_button, "Añade tu primer título", "Usa Importar archivos para añadir PDF, CBR o CBZ. Con Importar carpeta puedes incorporar una serie completa con sus subcarpetas."),
         (collection, collection.new_shelf, "Organiza tu colección", "Crea carpetas para ordenar tu colección por serie, autor o género. Puedes reunir en ellas títulos guardados en distintos lugares del disco."),
@@ -34,9 +38,9 @@ def tour_steps(reader):
         (collection, collection.batch_manage, "Retira accesos o envía archivos a la Papelera", "Dejar de gestionar… quita los accesos de la colección y conserva los originales. Borrar del dispositivo… envía los archivos seleccionados a la Papelera de reciclaje. Ambas opciones piden confirmación."),
         (reader.favorites, reader.favorites.title_query, "Encuentra tus favoritos", "Los títulos que marques con la estrella aparecen en Favoritos. Busca por nombre o usa los filtros de formato y estado."),
         (reader.library, reader.search.query, "Vuelve a una escena", "Busca un marcador por nombre o filtra por etiqueta. Un clic abre esa página. Más abajo, Vistos te permite retomar una lectura reciente."),
-        (reader.ht, reader.ht_tab, "Traduce una página", "En HT puedes limpiar el texto de los globos y escribir la traducción con la fuente que elijas."),
-        (reader.pe, reader.pe.open_button if reader.pe.doc is not None else reader.pe.start_button, "Trabaja con un PDF", "Abre un documento en PE para buscar texto, consultar el índice y añadir anotaciones. Guarda una copia con los cambios."),
-        (reader.converter, reader.converter.inputs, "Crea un cómic con imágenes", "Añade imágenes o una carpeta, revisa el orden de las páginas y elige CBZ, CBR o PDF como formato de salida."),
+        (lambda: (reader.ht, reader.ht_tab), None, "Traduce una página", "En HT puedes limpiar el texto de los globos y escribir la traducción con la fuente que elijas."),
+        (pdf_step, None, "Trabaja con un PDF", "Abre un documento en PE para buscar texto, consultar el índice y añadir anotaciones. Guarda una copia con los cambios."),
+        (lambda: (reader.converter, reader.converter.inputs), None, "Crea un cómic con imágenes", "Añade imágenes o una carpeta, revisa el orden de las páginas y elige CBZ, CBR o PDF como formato de salida."),
         (collection, reader.settings_button, "Repite el tutorial cuando quieras", "Desde Ajustes puedes volver a iniciar el recorrido. Si lo abres mientras lees un libro, verás una guía de los controles de lectura."),
     ]
 
@@ -97,6 +101,8 @@ class GuidedTour(QWidget):
     def show_step(self, index):
         self.index = index
         tab, self.anchor, title, body = self.steps[index]
+        if callable(tab):
+            tab, self.anchor = tab()
         if tab is not None:
             self.reader.tabs.setCurrentWidget(tab)
         collection = self.reader.collection
