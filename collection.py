@@ -52,7 +52,6 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QFileDialog,
     QInputDialog,
-    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
@@ -68,14 +67,14 @@ from PySide6.QtWidgets import (
     QToolTip,
 )
 
-from theme import is_floyd, theme_color, ButtonGlyph, glyph
+from theme import is_floyd, theme_color, ButtonGlyph, SearchField, glyph
+from archives import ARCHIVE_FORMATS, extract_archive
 from portable_profile import portable_root
 from bibliography_dialog import BibliographyDialog
 from folder_settings import includes_contents
 from catalog import (
     BIB_FIELDS,
     Catalog,
-    FORMATS,
     STATES,
     completion_text,
     folder_name,
@@ -346,7 +345,7 @@ class CoverDelegate(QStyledItemDelegate):
         else:
             rect = QRect(0, 0, 36, 36)
             rect.moveCenter(well.center())
-            glyph("book").paint(painter, rect)
+            icon.paint(painter, rect)
         if selected or self.view.selectionMode() == QAbstractItemView.MultiSelection:
             badge = QRect(well.left() + 3, well.top() + 3, 18, 18)
             painter.save()
@@ -435,6 +434,21 @@ class MoveJob(QThread):
             self.error = str(exc)
         finally:
             db.close()
+
+
+class ExtractJob(QThread):
+    def __init__(self, source, destination, parent):
+        super().__init__(parent)
+        self.source = source
+        self.destination = destination
+        self.output = None
+        self.error = ""
+
+    def run(self):
+        try:
+            self.output = extract_archive(self.source, self.destination)
+        except Exception as exc:
+            self.error = str(exc) or type(exc).__name__
 
 
 class FolderTree(QTreeWidget):
@@ -556,7 +570,7 @@ class Collection(QWidget):
         bar.addWidget(self.heading, 1)
         self.refresh_folder_button = QPushButton("Recargar carpeta")
         ButtonGlyph(self.refresh_folder_button, "refresh")
-        self.refresh_folder_button.setToolTip("Buscar nuevos PDF, CBR y CBZ en la carpeta seleccionada (F5)")
+        self.refresh_folder_button.setToolTip("Buscar nuevos libros y archivos comprimidos (F5)")
         self.refresh_folder_button.setVisible(not favorites)
         self.refresh_folder_button.clicked.connect(self.refresh_folder)
         self.refresh_folder_shortcut = QShortcut("F5", self, context=Qt.WidgetWithChildrenShortcut)
@@ -578,13 +592,10 @@ class Collection(QWidget):
         content.addWidget(self.folder_completion)
         filters = QHBoxLayout()
         content.addLayout(filters)
-        self.title_query = QLineEdit()
-        self.title_query.setPlaceholderText("Buscar título…")
-        self.title_query.setClearButtonEnabled(True)
-        self.title_query.addAction(glyph("search"), QLineEdit.LeadingPosition)
+        self.title_query = SearchField("Buscar título…")
         filters.addWidget(self.title_query, 1)
         self.format_filter = QComboBox()
-        self.format_filter.addItems(["Formato", "PDF", "CBR", "CBZ"])
+        self.format_filter.addItems(["Formato", "PDF", "CBR", "CBZ", "ZIP", "RAR", "7Z"])
         self.format_filter.setAccessibleName("Filtrar por formato")
         filters.addWidget(self.format_filter)
         self.state_filter = QComboBox()
@@ -872,9 +883,13 @@ class Collection(QWidget):
         ]
         rows.sort(key=lambda r: volume_key((r[0], r[3] if series else None), r[5]))
         icon = glyph("book")
+        archive_icon = glyph("archive")
         for filename, favorite, read_state, _, page, title, completed_at, *metadata in rows:
             path = Path(filename)
-            name = QStandardItem(icon, title or path.stem)
+            archive = path.suffix.lower() in ARCHIVE_FORMATS
+            name = QStandardItem(archive_icon if archive else icon, title or path.stem)
+            if archive:
+                name.setData(True, Qt.UserRole + 2)
             name.setData(str(path))
             name.setData(bool(favorite), FAVORITE)
             name.setToolTip(str(path))
@@ -1133,14 +1148,18 @@ class Collection(QWidget):
 
     def fill_actions(self, menu, paths):
         if len(paths) == 1:
-            menu.addAction(glyph("open"), "Abrir", lambda: self.opened.emit(paths[0]))
-            if Path(paths[0]).suffix.lower() == ".pdf":
+            suffix = Path(paths[0]).suffix.lower()
+            if suffix in ARCHIVE_FORMATS:
+                menu.addAction(glyph("archive"), "Extraer contenido…", lambda: self.opened.emit(paths[0]))
+            else:
+                menu.addAction(glyph("open"), "Abrir", lambda: self.opened.emit(paths[0]))
+                menu.addAction(
+                    glyph("edit"), "Abrir en HT…", lambda: self.letter_requested.emit(paths[0])
+                )
+            if suffix == ".pdf":
                 menu.addAction(
                     glyph("details"), "Abrir en PE…", lambda: self.pdf_requested.emit(paths[0])
                 )
-            menu.addAction(
-                glyph("edit"), "Abrir en HT…", lambda: self.letter_requested.emit(paths[0])
-            )
             menu.addAction(
                 glyph("edit"), "Ficha bibliográfica…", lambda: self.edit_bibliography(paths[0])
             )
@@ -1400,13 +1419,50 @@ class Collection(QWidget):
 
     def import_files(self):
         paths, _ = QFileDialog.getOpenFileNames(
-            self, "Importar accesos", "", "Libros (*.cbr *.cbz *.pdf)"
+            self, "Importar accesos", "",
+            "Libros y archivos comprimidos (*.cbr *.cbz *.pdf *.zip *.rar *.7z)"
         )
         try:
             self.catalog.add(paths, self.group)
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, "Importación", str(exc))
         self.reload()
+
+    def extract_archive(self, path):
+        source = Path(path).resolve()
+        location = QFileDialog.getExistingDirectory(
+            self, f"Extraer {source.name} en…", str(source.parent)
+        )
+        if not location:
+            return
+        row = self.catalog.db.execute(
+            "SELECT shelf FROM library_files WHERE path=?", (str(source),)
+        ).fetchone()
+        shelf = row[0] if row else self.group
+        job = ExtractJob(source, location, self)
+        progress = QProgressDialog(f"Extrayendo {source.name}…", "", 0, 0, self)
+        progress.setCancelButton(None)
+        progress.setWindowFlag(Qt.WindowCloseButtonHint, False)
+        job.finished.connect(progress.accept)
+        job.start()
+        progress.exec()
+        job.wait()
+        output, error = job.output, job.error
+        job.deleteLater()
+        progress.deleteLater()
+        if error:
+            QMessageBox.warning(self, "No se pudo extraer el archivo", error)
+            return
+        try:
+            added = self.catalog.scan_folders([output], shelf)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            QMessageBox.warning(
+                self, "Archivos extraídos", f"Contenido guardado en {output}\n\nNo se pudo actualizar la colección.\n{exc}"
+            )
+            return
+        self.reload()
+        self.status.setText(f"Extracción completada · {added} archivos añadidos a la colección.")
+        self.status.setToolTip(str(output))
 
     def import_folder(self):
         path = QFileDialog.getExistingDirectory(self, "Importar carpeta como accesos")

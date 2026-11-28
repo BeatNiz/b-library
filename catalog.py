@@ -9,7 +9,10 @@ import unicodedata
 import sqlite3
 from pathlib import Path
 
+from archives import ARCHIVE_FORMATS
+
 FORMATS = {".pdf", ".cbr", ".cbz"}
+CATALOG_FORMATS = FORMATS | ARCHIVE_FORMATS
 
 
 STATES = ("Sin empezar", "En lectura", "Terminado")
@@ -238,7 +241,7 @@ class Catalog:
         with self.db:
             for path in paths:
                 path = Path(path).resolve()
-                if path.suffix.lower() not in FORMATS or not path.is_file():
+                if path.suffix.lower() not in CATALOG_FORMATS or not path.is_file():
                     raise ValueError(f"Archivo incompatible o ausente: {path}")
                 self.db.execute(
                     "INSERT OR IGNORE INTO library_files(path,shelf) VALUES(?,?)",
@@ -297,18 +300,19 @@ class Catalog:
                 for directory, dirs, files in root.walk(on_error=fail):
                     dirs[:] = [name for name in dirs if not (directory / name).is_symlink()
                                and not (directory / name).is_junction()]
-                    group = "/".join((shelf, *directory.relative_to(root).parts))
+                    group = "/".join(filter(None, (shelf, *directory.relative_to(root).parts)))
                     parent, _, leaf = group.rpartition("/")
                     group = known.setdefault(
                         group.casefold(),
                         "/".join(filter(None, (known.get(parent.casefold(), parent), leaf))),
                     )
-                    self.db.execute("INSERT OR IGNORE INTO shelves(name) VALUES(?)", (group,))
-                    self.db.execute("INSERT OR IGNORE INTO shelf_sources VALUES(?,?)",
-                                    (group, str(directory)))
+                    if group:
+                        self.db.execute("INSERT OR IGNORE INTO shelves(name) VALUES(?)", (group,))
+                        self.db.execute("INSERT OR IGNORE INTO shelf_sources VALUES(?,?)",
+                                        (group, str(directory)))
                     for name in files:
                         path = directory / name
-                        if path.suffix.lower() in FORMATS and path.is_file() and not path.is_symlink():
+                        if path.suffix.lower() in CATALOG_FORMATS and path.is_file() and not path.is_symlink():
                             added += self.db.execute(
                                 "INSERT OR IGNORE INTO library_files(path,shelf) VALUES(?,?)",
                                 (str(path), group),
@@ -394,7 +398,8 @@ class Catalog:
         rows = self.db.execute(
             "SELECT path,volume_order,title FROM library_files WHERE shelf=?", (shelf,)
         )
-        return [row[0] for row in sorted(rows, key=lambda r: volume_key(r[:2], r[2]))]
+        books = [row for row in rows if Path(row[0]).suffix.lower() in FORMATS]
+        return [row[0] for row in sorted(books, key=lambda r: volume_key(r[:2], r[2]))]
 
     def order_volumes(self, shelf, paths):
         with self.db:
@@ -478,7 +483,7 @@ class Catalog:
                 "SELECT 1 FROM library_files WHERE path=?", (str(path),)
             ).fetchone():
                 raise ValueError("El archivo ya no está en la colección.")
-            if not path.is_absolute() or path.suffix.lower() not in FORMATS or not path.is_file():
+            if not path.is_absolute() or path.suffix.lower() not in CATALOG_FORMATS or not path.is_file():
                 raise ValueError("No se encuentra el archivo original.")
             self._forget([path])
             # Roll back the library changes if the shell refuses to recycle the file.
@@ -534,7 +539,7 @@ class Catalog:
                     continue
                 pending.remove(src)
                 parent = dest
-            if not src.is_file() or src.is_symlink() or src.suffix.lower() not in FORMATS:
+            if not src.is_file() or src.is_symlink() or src.suffix.lower() not in CATALOG_FORMATS:
                 raise ValueError(f"No se puede mover: {src}")
             target = parent / src.name
             if target == src:

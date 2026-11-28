@@ -16,8 +16,8 @@ class CoverLoader(QObject):
         self.closed = False
         self.process = QProcess(self)
         self.process.setProgram(sys.executable)
-        prefix = [] if getattr(sys, "frozen", False) else [str(Path(__file__).with_name("reader.py"))]
-        self.process.setArguments([*prefix, "--cover-worker", str(Path(database).with_name("portadas.sqlite3"))])
+        entry = "--cover-worker" if getattr(sys, "frozen", False) else str(Path(__file__).with_name("cover_worker.py"))
+        self.process.setArguments([entry, str(Path(database).with_name("portadas.sqlite3"))])
         self.process.started.connect(self.send_next)
         self.process.readyReadStandardOutput.connect(self.receive)
         self.process.readyReadStandardError.connect(self.process.readAllStandardError)
@@ -88,5 +88,7 @@ class CoverLoader(QObject):
         self.active = None
         self.deadline.stop()
         if self.process.state() != QProcess.NotRunning:
-            self.process.kill()
-            self.process.waitForFinished(1000)
+            self.process.closeWriteChannel()
+            if not self.process.waitForFinished(2000):
+                self.process.kill()
+                self.process.waitForFinished(3000)

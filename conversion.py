@@ -67,6 +67,15 @@ def _rar_entry(stream, name, data):
     stream.write(data)
 
 
+def write_rar_pages(path, entries):
+    with open(path, "wb") as stream:
+        stream.write(b"Rar!\x1a\x07\x01\x00")
+        _block(stream, b"\x01\x00\x00")
+        for name, data in entries:
+            _rar_entry(stream, name, data)
+        _block(stream, b"\x05\x00\x00")
+
+
 def _page_image(path, pdf):
     with path.open("rb") as source:
         if os.fstat(source.fileno()).st_size > MAX_ENTRY:
@@ -158,12 +167,7 @@ def convert(paths, target, progress=lambda done: None, cancelled=lambda: False):
                 for i, (ext, data) in enumerate(pages(), 1):
                     archive.writestr(f"{i:06d}.{ext}", data)
         else:
-            with open(tmp, "wb") as stream:
-                stream.write(b"Rar!\x1a\x07\x01\x00")
-                _block(stream, b"\x01\x00\x00")
-                for i, (ext, data) in enumerate(pages(), 1):
-                    _rar_entry(stream, f"{i:06d}.{ext}", data)
-                _block(stream, b"\x05\x00\x00")
+            write_rar_pages(tmp, ((f"{i:06d}.{ext}", data) for i, (ext, data) in enumerate(pages(), 1)))
         check_cancel()
         os.replace(tmp, target)
     finally:

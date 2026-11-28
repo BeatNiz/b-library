@@ -26,5 +26,7 @@
     <g transform="translate(72 48)"><path id="check" d="m4 12 5 5L20 6"/></g>
     <g transform="translate(96 48)"><path id="book-read" d="M3 5q5-2 9 1 4-3 9-1v14q-5-2-9 1-4-3-9-1z M12 6v14 M14 12l2 2 3-5"/></g>
     <g transform="translate(120 48)"><path id="refresh" d="M20 4v6h-6 M20 10a8 8 0 1 0 0 5"/></g>
+    <g transform="translate(144 48)"><path id="close" d="m7 7 10 10m0-10L7 17"/></g>
+    <g transform="translate(168 48)"><path id="archive" d="M3 8h18v13H3zM2 4h20v4H2zM9 12h6v3H9z"/></g>
   </g>
 </svg>

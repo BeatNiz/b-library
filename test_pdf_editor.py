@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pypdfium2 as pdfium
 from PySide6.QtCore import QPoint, QSettings, Qt
-from PySide6.QtGui import QFont, QPainter, QPdfWriter
+from PySide6.QtGui import QFont, QFontDatabase, QPainter, QPdfWriter
 from PySide6.QtPrintSupport import QPrinter
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMenu, QMessageBox
@@ -33,6 +33,7 @@ class PdfEditorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+        QFontDatabase.addApplicationFont(str(Path(__file__).parent / "assets/fonts/comicneue/ComicNeue-Regular.ttf"))
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -124,6 +125,36 @@ class PdfEditorTests(unittest.TestCase):
         pe.print_pages(printer)
         with closing(pdfium.PdfDocument(printed)) as printed_doc:
             self.assertEqual(len(printed_doc), 1)
+
+    def test_import_blank_and_export_page_ranges(self):
+        pe = self.pe
+        original = self.source.read_bytes()
+        donor = self.root / "origen.pdf"
+        make_pdf(donor)
+        self.assertTrue(pe.open_document(self.source))
+        w = self.w
+        w.select_pdf_editor()
+        menu = {action.text(): action for action in pe.more.menu().actions()}
+        with (patch.object(QFileDialog, "getOpenFileName", return_value=(str(donor), "")),
+              patch.object(QInputDialog, "getText", return_value=("2", True)),
+              patch.object(QInputDialog, "getInt", return_value=(1, True))):
+            menu["Insertar páginas de otro PDF…"].trigger()
+        self.assertEqual(len(pe.doc), 3)
+        with closing(pe.doc[0]) as page:
+            self.assertTrue(find_on_page(page, "Segundo viaje"))
+        menu["Insertar página en blanco"].trigger()
+        self.assertEqual((pe.index, len(pe.doc)), (1, 4))
+        target = self.root / "páginas.pdf"
+        with (patch.object(QInputDialog, "getText", return_value=("3-4,1,3", True)),
+              patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), ""))):
+            menu["Exportar páginas…"].trigger()
+        self.assertTrue(pe.dirty)
+        with closing(pdfium.PdfDocument(target)) as exported:
+            self.assertEqual(len(exported), 3)
+            for index, text in enumerate(("Viaje lunar", "Segundo viaje", "Segundo viaje")):
+                with closing(exported[index]) as page:
+                    self.assertTrue(find_on_page(page, text))
+        self.assertEqual(self.source.read_bytes(), original)
 
     def test_discard_cancel_delete_and_safe_copy(self):
         pe = self.pe

@@ -42,7 +42,7 @@ from PySide6.QtWidgets import (
 )
 
 from books import Book
-from lettering import composite, draw_layer, export_cbz, page_image, read_project, write_project
+from lettering import composite, draw_layer, export_comic, page_image, read_project, write_project
 from theme import ASSETS, cover_art, glyph
 
 DEFAULT_FONTS = (
@@ -363,7 +363,7 @@ class LetteringEditor(QWidget):
         self.open_button = action("Abrir…", self.pick, "open")
         bar.addWidget(self.open_button)
         self.save_button = action("Guardar proyecto…", self.save, "edit")
-        self.export_button = action("Exportar CBZ…", self.export, "transfer")
+        self.export_button = action("Exportar cómic…", self.export, "transfer")
         bar.addWidget(self.save_button)
         bar.addWidget(self.export_button)
         self.close_button = action("Cerrar", self.close_document)
@@ -700,14 +700,17 @@ class LetteringEditor(QWidget):
     def export(self):
         if not self.book:
             return
-        path, _ = QFileDialog.getSaveFileName(
+        path, selected_format = QFileDialog.getSaveFileName(
             self,
             "Exportar traducción",
-            str(self.book.path.with_name(self.book.path.stem + " - traducción.cbz")),
-            "Cómic CBZ (*.cbz)",
+            str(self.book.path.with_name(self.book.path.stem + " - traducción")),
+            "Cómic CBZ (*.cbz);;Cómic CBR (*.cbr)",
         )
         if not path:
             return
+        target = Path(path)
+        if not target.suffix:
+            target = target.with_suffix(".cbr" if "*.cbr" in selected_format else ".cbz")
         progress = QProgressDialog("Preparando páginas…", "Cancelar", 0, self.book.count, self)
         progress.setWindowModality(Qt.WindowModal)
         progress.setAutoClose(False)
@@ -718,8 +721,8 @@ class LetteringEditor(QWidget):
             return not progress.wasCanceled()
 
         try:
-            if export_cbz(path, self.book, self.layers, update):
-                self.hint.setText("CBZ exportado · " + Path(path).name)
+            if export_comic(target, self.book, self.layers, update):
+                self.hint.setText(f"{target.suffix[1:].upper()} exportado · {target.name}")
         except Exception as exc:
             QMessageBox.warning(self, "No se pudo exportar", str(exc))
         finally:

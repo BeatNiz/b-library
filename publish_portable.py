@@ -12,13 +12,13 @@ def publish():
     build = project / "build"
     staged = build / "portable-stage" / "B-Library Portable"
     release = project / "dist" / staged.name
-    parts = ("B-Library.exe", "B-Library-var.exe", "_internal")
+    parts = ("B-Library.exe", "B-Library-var.exe", "B-Library-Puebla.exe", "_internal")
     for base in (staged, release):
         if base.resolve() != base or any((base / part).resolve() != base / part for part in parts):
             raise OSError(f"La carpeta de publicación contiene un enlace: {base}")
     if not (staged / "_internal" / "UnRAR.exe").is_file():
         raise OSError("Faltan las dependencias portables.")
-    for exe in parts[:2]:
+    for exe in parts[:-1]:
         verify_executable_credit(staged / exe)
     release.mkdir(parents=True, exist_ok=True)
     backup = Path(mkdtemp(prefix="portable-old-", dir=build))

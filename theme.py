@@ -8,12 +8,13 @@ from functools import lru_cache
 from xml.etree import ElementTree
 
 import floyd_theme
+import puebla_theme
 
-from PySide6.QtCore import Qt, QEvent, QObject, QSize
+from PySide6.QtCore import Qt, QEvent, QObject, QRect, QSize
 from PySide6.QtGui import QColor, QIcon, QPalette, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtSvgWidgets import QSvgWidget
-from PySide6.QtWidgets import QApplication, QLabel, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QToolButton, QWidget
 
 ASSETS = Path(__file__).resolve().parent / "assets"
 
@@ -23,16 +24,26 @@ def is_floyd():
     return bool(app and app.property("pinkFloydEdition"))
 
 
+def is_puebla():
+    app = QApplication.instance()
+    return bool(app and app.property("pueblaEdition"))
+
+
 def theme_color(color):
+    if is_puebla():
+        return puebla_theme.color(color)
     return floyd_theme.color(color) if is_floyd() else color
 
 
 def cover_art():
+    if is_puebla():
+        return ASSETS / "puebla/hero.svg"
     return ASSETS / ("pink-floyd/prism.webp" if is_floyd() else "astro-skull.webp")
 
 
 def brand_wordmark():
-    path = ASSETS / ("pink-floyd/wordmark.svg" if is_floyd() else "wordmark.svg")
+    folder = "puebla" if is_puebla() else "pink-floyd" if is_floyd() else ""
+    path = ASSETS / folder / "wordmark.svg"
     mark = QSvgWidget(str(path))
     if not mark.renderer().isValid():
         fallback = QLabel("B-Library")
@@ -77,6 +88,55 @@ def glyph(name, tone="idle"):
     for mode in (QIcon.Normal, QIcon.Active, QIcon.Selected, QIcon.Disabled):
         icon.addPixmap(pm, mode)
     return icon
+
+
+class SearchField(QLineEdit):
+    def __init__(self, placeholder):
+        super().__init__()
+        self.setObjectName("searchField")
+        self.setPlaceholderText(placeholder)
+        self.setAccessibleName(placeholder.rstrip("…"))
+        self.setTextMargins(23, 0, 23, 0)
+        self.clear_button = QToolButton(self)
+        self.clear_button.setObjectName("searchClear")
+        self.clear_button.setAccessibleName("Limpiar búsqueda")
+        self.clear_button.setToolTip(self.clear_button.accessibleName())
+        self.clear_button.setFixedSize(24, 24)
+        self.clear_button.setIconSize(QSize(15, 15))
+        self.clear_button.setIcon(glyph("close"))
+        self.clear_button.setFocusPolicy(Qt.NoFocus)
+        self.clear_button.setCursor(Qt.PointingHandCursor)
+        self.clear_button.clicked.connect(self.clear_search)
+        self.clear_button.hide()
+        self.textChanged.connect(lambda text: self.clear_button.setVisible(bool(text)))
+        self.position_controls()
+
+    def clear_search(self):
+        self.clear()
+        self.setFocus(Qt.MouseFocusReason)
+
+    def position_controls(self):
+        button = self.clear_button
+        left = 5 if self.isRightToLeft() else self.width() - button.width() - 5
+        button.move(left, (self.height() - button.height()) // 2)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        size = 17
+        left = self.width() - 11 - size if self.isRightToLeft() else 11
+        tone = "active" if self.hasFocus() else "idle"
+        painter = QPainter(self)
+        glyph("search", tone).paint(painter, QRect(left, (self.height() - size) // 2, size, size))
+        painter.end()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.LayoutDirectionChange:
+            self.position_controls()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.position_controls()
 
 
 class ButtonGlyph(QObject):
@@ -167,6 +227,11 @@ QPushButton:focus,QComboBox:focus,QLineEdit:focus,QTreeView:focus,QListView:focu
 QPushButton#primary:focus {border:2px solid #fff4df;padding:4px 9px;}
 QLineEdit,QPlainTextEdit,QTreeView,QListView {background:#151b23;border:1px solid #343e49;border-radius:7px;padding:4px;selection-background-color:#514034;selection-color:#fff1dc;}
 QLineEdit {padding:6px 9px;}
+QLineEdit#searchField {padding:5px 10px;min-height:20px;border-radius:8px;placeholder-text-color:#a0aab8;}
+QLineEdit#searchField:hover {background:#1a222d;border-color:#4d5b6b;}
+QLineEdit#searchField:focus {background:#1c232d;border-color:#e2a978;}
+QToolButton#searchClear {background:transparent;border:0;padding:0;min-width:0;min-height:0;}
+QToolButton#searchClear:hover {background:#333c47;border-radius:5px;}
 QTreeView::item,QListWidget::item {padding:4px 2px;min-height:20px;}
 QTreeView::item:hover,QListView::item:hover {background:#29343e;}
 QTreeView::item:selected,QListView::item:selected {background:#4b3a2f;color:#ffe1b8;}
@@ -200,14 +265,17 @@ class WindowChrome(QObject):
         ):
             hwnd = ctypes.c_void_p(int(obj.winId()))
             background, foreground = (0x000000, 0xEEEEEE) if is_floyd() else (0x1C1510, 0xB4D9E7)
+            if is_puebla():
+                background, foreground = 0x351F0D, 0xFFF4EA
             for attribute, value in ((20, 1), (35, background), (36, foreground)):
                 color = ctypes.c_uint(value)
                 ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(color), 4)
         return False
 
 
-def apply_theme(app: QApplication, pink_floyd=False):
+def apply_theme(app: QApplication, pink_floyd=False, puebla=False):
     app.setProperty("pinkFloydEdition", pink_floyd)
+    app.setProperty("pueblaEdition", puebla)
     glyph.cache_clear()
     app.setStyle("Fusion")
     palette = QPalette()
@@ -225,10 +293,14 @@ def apply_theme(app: QApplication, pink_floyd=False):
         palette.setColor(getattr(QPalette.ColorRole, role), QColor(theme_color(color)))
     app.setPalette(palette)
     style = STYLE
-    if pink_floyd:
+    if pink_floyd or puebla:
         style = re.sub(r"#[0-9a-fA-F]{6}\b", lambda m: theme_color(m[0]), style)
+    if pink_floyd:
         style += floyd_theme.STYLE.replace("@grooves@", (ASSETS / "pink-floyd/grooves.svg").as_posix())
+    if puebla:
+        style += puebla_theme.STYLE
     app.setStyleSheet(style)
-    app.setWindowIcon(QIcon(str(ASSETS / ("pink-floyd/prism.ico" if pink_floyd else "reader.ico"))))
+    icon = "puebla/crest.ico" if puebla else "pink-floyd/prism.ico" if pink_floyd else "reader.ico"
+    app.setWindowIcon(QIcon(str(ASSETS / icon)))
     app.chrome = WindowChrome(app)
     app.installEventFilter(app.chrome)

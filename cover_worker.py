@@ -97,3 +97,7 @@ def run(cache_path):
         if cache is not None:
             cache.close()
     return 0
+
+
+if __name__ == "__main__":
+    sys.exit(run(sys.argv[1]))

@@ -1,10 +1,12 @@
-"""Non-destructive lettering projects and full-book CBZ export."""
+"""Non-destructive lettering projects and full-book comic export."""
 
 import json
 import os
 import re
 import shutil
 import zipfile
+from contextlib import closing
+from io import BytesIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
@@ -13,6 +15,7 @@ from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen
 
 from books import MAX_ENTRY
 from catalog import FORMATS
+from conversion import ConversionCancelled, write_rar_pages
 
 
 def page_image(book, index):
@@ -166,39 +169,50 @@ def read_project(target):
     return source, count, index, layers
 
 
-def export_cbz(target, book, layers, progress):
+def comic_pages(book, layers, progress):
+    for i in range(book.count):
+        if not progress(i):
+            raise ConversionCancelled
+        name = f"{i+1:06d}"
+        if not book.pdf and not layers.get(i):
+            entry = book.entries[i]
+            if entry.file_size > MAX_ENTRY:
+                raise ValueError(f"La página {i+1} supera el límite de 128 MB.")
+            with book.source.open(entry) as stream:
+                yield name + Path(entry.filename).suffix, stream
+        else:
+            result = composite(page_image(book, i), layers.get(i, []))
+            data = QByteArray()
+            buffer = QBuffer(data)
+            buffer.open(QIODevice.WriteOnly)
+            if not result.save(buffer, "PNG"):
+                raise OSError("No se pudo escribir la página traducida.")
+            yield name + ".png", BytesIO(bytes(data))
+
+
+def export_comic(target, book, layers, progress):
     target = Path(target)
-    if target.suffix.lower() != ".cbz":
-        raise ValueError("Elige un destino con extensión .cbz.")
+    suffix = target.suffix.lower()
+    if suffix not in {".cbr", ".cbz"}:
+        raise ValueError("Elige un destino con extensión .cbr o .cbz.")
     if target.resolve() == book.path or (target.exists() and target.samefile(book.path)):
         raise ValueError("Elige un nombre distinto al del cómic original.")
     with NamedTemporaryFile(dir=target.parent, delete=False) as temp:
         staged = Path(temp.name)
     try:
-        with zipfile.ZipFile(staged, "w", allowZip64=True) as output:
-            for i in range(book.count):
-                if not progress(i):
-                    return False
-                name = f"{i+1:06d}"
-                if not book.pdf and not layers.get(i):
-                    entry = book.entries[i]
-                    if entry.file_size > MAX_ENTRY:
-                        raise ValueError(f"La página {i+1} supera el límite de 128 MB.")
-                    with book.source.open(entry) as src, output.open(
-                        name + Path(entry.filename).suffix, "w", force_zip64=True
-                    ) as dst:
-                        shutil.copyfileobj(src, dst)
-                else:
-                    result = composite(page_image(book, i), layers.get(i, []))
-                    data = QByteArray()
-                    buffer = QBuffer(data)
-                    buffer.open(QIODevice.WriteOnly)
-                    if not result.save(buffer, "PNG"):
-                        raise OSError("No se pudo escribir la página traducida.")
-                    output.writestr(name + ".png", bytes(data))
+        with closing(comic_pages(book, layers, progress)) as pages:
+            if suffix == ".cbz":
+                with zipfile.ZipFile(staged, "w", allowZip64=True) as archive:
+                    for name, stream in pages:
+                        with archive.open(name, "w", force_zip64=True) as output:
+                            shutil.copyfileobj(stream, output)
+            else:
+                write_rar_pages(staged, ((name, stream.read()) for name, stream in pages))
         if not progress(book.count):
             return False
         os.replace(staged, target)
         return True
+    except ConversionCancelled:
+        return False
     finally:
         staged.unlink(missing_ok=True)

@@ -356,7 +356,32 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual([path for path, _ in self.window.catalog.files()], [str(paths[2])])
         self.assertTrue(all(path.exists() for path in paths))
 
-    def test_refresh_empty_imported_folder_by_button_and_f5(self):
+    def test_extract_archive_from_context_menu_and_add_results(self):
+        panel = self.window.collection
+        source = self.root / "Serie"
+        source.mkdir()
+        package = source / "Paquete.zip"
+        with zipfile.ZipFile(package, "w") as archive:
+            archive.writestr("Álbum.cbr", b"comic")
+            archive.writestr("Extras/Notas.txt", b"notas")
+        with patch.object(QFileDialog, "getExistingDirectory", return_value=str(source)):
+            panel.import_folder()
+        panel.tree.setCurrentItem(panel.shelf_nodes["Serie"])
+        self.assertEqual(panel.model.item(0).data(), str(package))
+        menu = QMenu()
+        panel.fill_actions(menu, [str(package)])
+        action = next(action for action in menu.actions() if action.text() == "Extraer contenido…")
+        with patch.object(QFileDialog, "getExistingDirectory", return_value=str(source)):
+            action.trigger()
+        output = source / "Paquete"
+        comic = output / "Álbum.cbr"
+        self.assertEqual(comic.read_bytes(), b"comic")
+        self.assertEqual((output / "Extras/Notas.txt").read_bytes(), b"notas")
+        self.assertEqual(dict(panel.catalog.files())[str(comic)], "Serie")
+        self.assertEqual(panel.model.rowCount(), 2)
+        self.assertTrue(package.is_file())
+
+    def test_refresh_imported_folder_with_zip_by_button_and_f5(self):
         panel = self.window.collection
         root = self.root / "Serie"
         empty = root / "Extras"
@@ -370,7 +395,7 @@ class LibraryTests(unittest.TestCase):
         (empty / "Nuevo.cbr").touch()
         panel.refresh_folder_button.click()
         self.assertEqual(panel.group, shelf)
-        self.assertEqual(panel.model.rowCount(), 1)
+        self.assertEqual(panel.model.rowCount(), 2)
 
         (empty / "Otro.cbz").touch()
         (empty / "Secuela").mkdir()
@@ -380,7 +405,7 @@ class LibraryTests(unittest.TestCase):
         self.app.processEvents()
         QTest.keyClick(panel.title_query, Qt.Key_F5)
         self.assertEqual(panel.group, shelf)
-        self.assertEqual(panel.model.rowCount(), 2)
+        self.assertEqual(panel.model.rowCount(), 3)
         self.assertEqual(dict(panel.catalog.files())[str(empty / "Secuela" / "Tomo.pdf")], shelf + "/Secuela")
 
     def test_refresh_legacy_empty_folder_from_sibling_or_user_choice(self):
@@ -1234,6 +1259,33 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(w.search.list.topLevelItemCount(), 1)
         self.assertTrue(paths[1].is_file())
         self.assertFalse(paths[0].exists())
+
+    def test_remove_one_seen_entry_keeps_other_titles_and_reading_data(self):
+        w = self.window
+        first, second = [self.root / name for name in ("Uno.cbz", "Dos.cbz")]
+        for path in (first, second):
+            path.touch()
+        w.catalog.add([first, second])
+        w.catalog.set_favorite([first], True)
+        with w.db:
+            w.db.executemany("INSERT INTO recent VALUES(?,?,?)",
+                             [(str(first), 4, 200), (str(second), 2, 100)])
+            w.db.execute("INSERT INTO bookmarks VALUES(?,4,'Escena','')", (str(first),))
+        w.home()
+        w.tabs.setCurrentWidget(w.library)
+        self.assertFalse(w.remove_seen.isEnabled())
+        row = w.seen.topLevelItem(0)
+        self.assertEqual(row.data(0, Qt.UserRole), str(first))
+        w.seen.setCurrentItem(row)
+        self.assertTrue(w.remove_seen.isEnabled())
+        w.remove_seen.click()
+        self.assertEqual(w.catalog.recents(), [(str(second), 2)])
+        self.assertEqual(w.seen.topLevelItemCount(), 1)
+        self.assertFalse(w.remove_seen.isEnabled())
+        self.assertEqual(w.db.execute("SELECT page FROM recent WHERE path=?", (str(first),)).fetchone(), (4,))
+        self.assertEqual(w.catalog.favorites(), [str(first)])
+        self.assertEqual(w.search.list.topLevelItemCount(), 1)
+        self.assertTrue(first.exists())
 
     def test_manage_scenes_and_seen(self):
         w = self.window

@@ -24,6 +24,8 @@ En **Mi colección** y **Favoritos**, pulsa **Seleccionar** y haz clic en los t�
 
 En **Mi colección**, **Todos los archivos** muestra también los libros guardados en subcarpetas. Selecciona una carpeta del árbol para filtrar. Los botones **Importar archivos…** e **Importar carpeta…** permiten incorporar accesos; el segundo recorre el árbol completo y conserva su estructura. Las importaciones repetidas respetan los accesos existentes.
 
+La colección también muestra archivos **ZIP, RAR y 7Z**. Haz doble clic en uno o elige **Extraer contenido…** con clic derecho. Selecciona el destino en Windows. B-Library crea una carpeta nueva, conserva el paquete original y añade los archivos compatibles a la carpeta virtual del paquete. Los demás archivos quedan disponibles en el destino de Windows.
+
 En la vista **Detalles**, cada fila muestra la ficha bibliográfica completa, el formato y la ubicación del archivo. Usa el desplazamiento horizontal para recorrer las columnas. Pulsa **Columnas…** para elegir los campos visibles y **Aplicar** para guardar la selección. **Mi colección** y **Favoritos** comparten esta preferencia. **Mostrar todo** permite recuperar todas las columnas.
 
 Con clic derecho sobre un título, abre **Ficha bibliográfica…**. En **Obra** puedes editar el título, tipo de obra, autoría, ilustración, serie y tomo. **Publicación** reúne editorial, fecha (año, año-mes o fecha completa), edición, idioma, ISBN y notas. En **Lectura** puedes cambiar la página de reanudación y marcar la lectura como terminada. La biblioteca permite buscar por el título de la ficha o por el nombre original del archivo.
@@ -67,7 +69,7 @@ Entra en **HT**, en el extremo derecho de las pestañas, o usa **Abrir en HT…*
 1. Usa **Cubrir área** para tapar el texto original o **Pincel** para limpiar cerca del borde de un globo. **Tomar color** recoge el tono de la página. Puedes ampliar el lienzo con **+** y deshacer una intervención con **Ctrl+Z**.
 2. Con **Rotular**, arrastra un recuadro, escribe la traducción y elige fuente, tinta y tamaño máximo. El texto se centra y ajusta al espacio. Para editarlo o quitarlo, vuelve a pulsar sobre él con **Rotular**.
 3. **Guardar proyecto…** crea un archivo `.bht` con las ediciones por página. Conserva también el documento original. Puedes volver a abrir el proyecto desde HT y localizar el original si lo has movido.
-4. **Exportar CBZ…** genera un cómic completo para leer o compartir. Las páginas editadas se exportan como PNG. En CBR y CBZ, las imágenes sin ediciones conservan sus datos originales. Las páginas PDF se rasterizan a 144 ppp, con el límite de trabajo de 12 megapíxeles y 16 000 píxeles por lado.
+4. **Exportar cómic…** genera un CBR o CBZ completo. Las páginas editadas se exportan como PNG. Las imágenes sin ediciones conservan sus datos originales. Las páginas PDF se rasterizan a 144 ppp, con el límite de trabajo de 12 megapíxeles y 16 000 píxeles por lado.
 
 La paleta inicial incluye Comic Neue, Bangers y Kalam junto con siete familias de Windows. **Añadir fuente…** permite incorporar otras familias instaladas y recuerda la selección. Al abrir un proyecto en otro equipo, instala sus fuentes adicionales para reproducir la misma rotulación. Las tres fuentes incluidas se distribuyen bajo la SIL Open Font License, disponible junto a cada archivo en `assets/fonts`.
 
@@ -78,6 +80,7 @@ La pestaña **PE**, junto a **HT**, abre el lector dedicado a PDF. También pued
 - Usa **Ctrl+F** para buscar en todo el documento y las flechas para recorrer las coincidencias. La búsqueda y la copia requieren una capa de texto.
 - Con **Seleccionar**, arrastra sobre un pasaje y pulsa **Copiar**. Con **Resaltar**, arrastra sobre el área que quieras marcar. Para comentar, elige **Nota** y pulsa sobre la página. **Anotaciones…** muestra las notas y los resaltados de esa página y permite quitarlos.
 - En **Documento** puedes girar, mover o eliminar la página actual e imprimir el documento o un intervalo.
+- **Insertar páginas de otro PDF…** combina documentos y permite indicar las páginas y la posición de inserción. **Insertar página en blanco** usa el tamaño de la página actual. **Exportar páginas…** crea otro PDF con una selección como `1,3-5` y conserva su texto seleccionable.
 - **Guardar copia…** guarda los cambios como PDF con sus anotaciones y texto original. Los cambios quedan en memoria hasta guardar. Puedes volver a abrir la copia en PE u otro lector.
 
 ## Conversor de imágenes
@@ -117,7 +120,9 @@ El zoom se aplica sobre el ajuste elegido. En los cómics se ordenan las imágen
 
 ### Carpeta portable (Windows x64)
 
-Ejecuta `powershell -ExecutionPolicy Bypass -File .\build.ps1 -Portable`. La entrega queda en **dist\B-Library Portable**. Abre **B-Library.exe** para Astro Skull o **B-Library-var.exe** para Prisma. Ambos lanzadores comparten las dependencias en **_internal** y el perfil en **Datos**. Puedes copiar la carpeta completa a una memoria USB y abrir cualquiera de los dos en otro equipo Windows x64 con permiso de escritura.
+Ejecuta `powershell -ExecutionPolicy Bypass -File .\build.ps1 -Portable`. La entrega queda en **dist\B-Library Portable**. Abre **B-Library.exe** para Astro Skull, **B-Library-var.exe** para Prisma o **B-Library-Puebla.exe** para Puebla FC. Los lanzadores comparten las dependencias en **_internal** y el perfil en **Datos**.
+
+Con `-ShareZips`, la compilación también genera en **dist** un ZIP independiente por edición. Cada ZIP contiene un lanzador y todas sus dependencias, sin los datos del perfil local. Extrae la carpeta completa antes de abrir el ejecutable en Windows x64.
 
 La primera vez que abres la carpeta portable, B-Library copia la biblioteca y los ajustes existentes del equipo, si los encuentra. A partir de entonces guarda ahí el avance, favoritos, marcadores y preferencias. Para llevar tus libros contigo, cierra la lectura y usa **Importar / Exportar → Centralizar en…** para moverlos a una subcarpeta **Libros** dentro de la carpeta portable, o copia allí los archivos nuevos antes de importarlos. Los libros externos conservan sus rutas originales. Cierra ambos lanzadores antes de mover la carpeta o expulsar la unidad.
 

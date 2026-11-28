@@ -1,6 +1,7 @@
 Pillow==13.0.0
 pypdfium2==5.15.2
 rarfile==4.5
+py7zr==1.1.4
 PySide6-Essentials==6.11.1
 PyInstaller==6.22.3
 pywin32==312; sys_platform == "win32"

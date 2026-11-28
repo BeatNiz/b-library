@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, 
 
 from books import Book
 from ht_editor import LetterDialog
-from lettering import export_cbz, page_image, read_project
+from lettering import export_comic, page_image, read_project
 from reader import Reader
 
 
@@ -130,6 +130,13 @@ class StudioTests(unittest.TestCase):
             rendered = page_image(book, 0)
             self.assertEqual(rendered.convertToFormat(cv.image.format()), cv.image)
             self.assertEqual(book.source.read(book.entries[1]), self.png)
+        cbr = self.root / "Español.cbr"
+        with patch.object(QFileDialog, "getSaveFileName", return_value=(str(cbr), "Cómic CBR (*.cbr)")):
+            ht.export()
+        self.assertTrue(ht.open_document(cbr))
+        self.assertEqual(ht.book.count, 2)
+        self.assertEqual(page_image(ht.book, 0).convertToFormat(rendered.format()), rendered)
+        self.assertEqual(ht.book.source.read(ht.book.entries[1]), self.png)
         self.assertEqual(self.source.read_bytes(), original)
 
     def test_cancel_safety_fonts_and_pdf(self):
@@ -144,12 +151,12 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(ht.book.path, pdf)
         result = self.root / "Existente.cbz"
         result.write_bytes(b"anterior")
-        self.assertFalse(export_cbz(result, ht.book, ht.layers, lambda i: i == 0))
+        self.assertFalse(export_comic(result, ht.book, ht.layers, lambda i: i == 0))
         self.assertEqual(result.read_bytes(), b"anterior")
-        self.assertTrue(export_cbz(result, ht.book, ht.layers, lambda _: True))
+        self.assertTrue(export_comic(result, ht.book, ht.layers, lambda _: True))
         with closing(Book(result)) as book:
             with self.assertRaises(ValueError):
-                export_cbz(result, book, {}, lambda _: True)
+                export_comic(result, book, {}, lambda _: True)
         available = QFontDatabase.families()
         self.assertIn("Bangers", ht.fonts)
         if len(available) >= 10:

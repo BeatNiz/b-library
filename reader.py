@@ -52,6 +52,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from archives import ARCHIVE_FORMATS
 from authorship import CreditError, verify_credit_label, verify_executable_credit
 from books import Book
 from catalog import Catalog
@@ -59,7 +60,7 @@ from collection import Collection
 from cover_loader import CoverLoader
 from folder_settings import SettingsDialog
 from guided_tour import GuidedTour, SEEN_KEY
-from theme import ButtonGlyph, apply_theme, brand_wordmark, cover_art, glyph, is_floyd
+from theme import ButtonGlyph, SearchField, apply_theme, brand_wordmark, cover_art, glyph, is_floyd, is_puebla
 
 
 def folded(text):
@@ -208,7 +209,13 @@ class Hero(QFrame):
         frame = QPainterPath()
         frame.addRoundedRect(bounds, 12, 12)
         painter.setClipPath(frame)
-        if is_floyd():
+        if is_puebla():
+            painter.fillRect(self.rect(), QColor("#061329"))
+            art_width = min(self.width(), self.height() * self.art.width() / max(1, self.art.height()))
+            art_height = art_width * self.art.height() / max(1, self.art.width())
+            art_rect = QRectF(self.width() - art_width, (self.height() - art_height) / 2, art_width, art_height)
+            painter.drawPixmap(art_rect, self.art, QRectF(self.art.rect()))
+        elif is_floyd():
             # Frame the whole prism to the right of the library controls.
             painter.fillRect(self.rect(), Qt.black)
             art_width = min(self.width(), max(round(self.width() * .68), self.height() * 3))
@@ -222,7 +229,8 @@ class Hero(QFrame):
             shade.setColorAt(0.48, QColor(14, 18, 25, 174))
             shade.setColorAt(1, QColor(14, 18, 25, 0))
             painter.fillRect(self.rect(), shade)
-        painter.setPen(QPen(QColor("#303030" if is_floyd() else "#494843"), 1))
+        border = "#2a6694" if is_puebla() else "#303030" if is_floyd() else "#494843"
+        painter.setPen(QPen(QColor(border), 1))
         painter.drawPath(frame)
 
 
@@ -252,10 +260,7 @@ class Scenes(QFrame):
             heading.addWidget(self.delete)
 
         filters = QHBoxLayout() if library else QVBoxLayout()
-        self.query = QLineEdit()
-        self.query.addAction(glyph("search"), QLineEdit.LeadingPosition)
-        self.query.setClearButtonEnabled(True)
-        self.query.setPlaceholderText("Buscar por nombre…")
+        self.query = SearchField("Buscar por nombre…")
         self.tag = QComboBox()
         filters.addWidget(self.query)
         filters.addWidget(self.tag)
@@ -517,8 +522,12 @@ class Reader(QMainWindow):
         bar.addWidget(label("Vistos", "section"))
         bar.addStretch()
         self.resume = button("Continuar leyendo", self.resume_seen, symbol="resume")
+        self.remove_seen = button(
+            "Quitar de vistos", lambda: self.remove_from_seen(self.selected_seen_paths()), symbol="remove"
+        )
+        self.remove_seen.setToolTip("Quitar del historial los títulos seleccionados")
         self.clear_seen = button("Vaciar historial…", self.clear_history, symbol="delete")
-        for control in (self.resume, self.clear_seen):
+        for control in (self.resume, self.remove_seen, self.clear_seen):
             bar.addWidget(control)
         self.seen = QTreeWidget()
         self.seen.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -727,7 +736,8 @@ class Reader(QMainWindow):
         self.pick_button.setVisible(not specialist)
         self.transfer.setVisible(not specialist)
         section = self.tabs.tabText(self.tabs.currentIndex()) if specialist else "Biblioteca"
-        self.setWindowTitle(f"{section} · B-Library")
+        name = "B-Library Puebla FC" if is_puebla() else "B-Library"
+        self.setWindowTitle(f"{section} · {name}")
 
     def library_tab_changed(self, index):
         for i, symbol in enumerate(("library", "favorite", "scenes")):
@@ -792,11 +802,15 @@ class Reader(QMainWindow):
     def update_seen_actions(self):
         count = len(self.seen.selectedItems())
         self.resume.setEnabled(count == 1)
+        self.remove_seen.setEnabled(count > 0)
+
+    def selected_seen_paths(self):
+        return [row.data(0, Qt.UserRole) for row in self.seen.selectedItems()]
 
     def resume_seen(self):
-        selected = self.seen.selectedItems()
-        if len(selected) == 1:
-            self.open_book(selected[0].data(0, Qt.UserRole))
+        paths = self.selected_seen_paths()
+        if len(paths) == 1:
+            self.open_book(paths[0])
 
     def seen_menu(self, point):
         item = self.seen.itemAt(point)
@@ -805,7 +819,7 @@ class Reader(QMainWindow):
         if not item.isSelected():
             self.seen.clearSelection()
             self.seen.setCurrentItem(item)
-        paths = [row.data(0, Qt.UserRole) for row in self.seen.selectedItems()]
+        paths = self.selected_seen_paths()
         menu = QMenu(self)
         menu.addAction("Quitar de vistos", lambda: self.remove_from_seen(paths))
         menu.addSeparator()
@@ -860,9 +874,9 @@ class Reader(QMainWindow):
             return
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Abrir libro",
+            "Abrir archivo",
             "",
-            "Libros y cómics (*.pdf *.cbr *.cbz)",
+            "Libros y archivos comprimidos (*.pdf *.cbr *.cbz *.zip *.rar *.7z)",
             options=QFileDialog.DontUseNativeDialog,
         )
         if path:
@@ -879,6 +893,10 @@ class Reader(QMainWindow):
             path = self.collection.locate(path)
             if not path:
                 return
+        if Path(path).suffix.lower() in ARCHIVE_FORMATS:
+            panel = self.favorites if self.tabs.currentWidget() is self.favorites else self.collection
+            panel.extract_archive(path)
+            return
         try:
             book = Book(path)
         except Exception as exc:
@@ -1293,7 +1311,7 @@ def set_native_window_icons(window):
             user.SendMessageW(hwnd, 0x0080, kind, icon)
 
 
-def main(pink_floyd=False):
+def main(pink_floyd=False, puebla=False):
     if len(sys.argv) == 3 and sys.argv[1] == "--cover-worker":
         from cover_worker import run
 
@@ -1302,12 +1320,13 @@ def main(pink_floyd=False):
     # Portable builds have separate branded executables. Let Explorer use the
     # executable's own shell identity and embedded icon, even after relocation.
     if sys.platform == "win32" and not getattr(sys, "frozen", False):
+        edition = ".Puebla" if puebla else ".PinkFloyd" if pink_floyd else ""
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-            "BeatNiz.BLibrary.PinkFloyd" if pink_floyd else "BeatNiz.BLibrary"
+            "BeatNiz.BLibrary" + edition
         )
     app = QApplication(sys.argv)
     app.setApplicationName("B-Library")
-    apply_theme(app, pink_floyd=pink_floyd)
+    apply_theme(app, pink_floyd=pink_floyd, puebla=puebla)
     try:
         if sys.platform == "win32" and getattr(sys, "frozen", False):
             verify_executable_credit(sys.executable)
@@ -1324,12 +1343,13 @@ def main(pink_floyd=False):
         return 1
     if sys.platform == "win32" and getattr(sys, "frozen", False):
         from win32com.propsys import propsys, pscon
+        edition = "Puebla" if puebla else "Prisma" if pink_floyd else "Astro"
         store = propsys.SHGetPropertyStoreForWindow(int(window.winId()))
         for key, value in (
             (pscon.PKEY_AppUserModel_RelaunchCommand, f'"{sys.executable}"'),
-            (pscon.PKEY_AppUserModel_RelaunchDisplayNameResource, "B-Library"),
+            (pscon.PKEY_AppUserModel_RelaunchDisplayNameResource, "B-Library Puebla FC" if puebla else "B-Library"),
             (pscon.PKEY_AppUserModel_RelaunchIconResource, f"{sys.executable},0"),
-            (pscon.PKEY_AppUserModel_ID, "BeatNiz.BLibrary.Portable." + ("Prisma" if pink_floyd else "Astro")),
+            (pscon.PKEY_AppUserModel_ID, "BeatNiz.BLibrary.Portable." + edition),
         ):
             store.SetValue(key, propsys.PROPVARIANTType(value))
         store.Commit()

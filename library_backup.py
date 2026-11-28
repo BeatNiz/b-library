@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from catalog import BIB_FIELDS, FORMATS, completion_text, folder_name, validate_bibliography
+from catalog import BIB_FIELDS, CATALOG_FORMATS, completion_text, folder_name, validate_bibliography
 
 COLUMNS = {
     "shelves": "name,is_series,favorite,is_read,completed_at",
@@ -110,7 +110,7 @@ def read_backup(source):
                     path = Path(value)
                     if (
                         not path.is_absolute()
-                        or path.suffix.lower() not in FORMATS
+                        or path.suffix.lower() not in CATALOG_FORMATS
                         or ".." in path.parts
                         or any(os.path.isreserved(part) for part in path.parts[1:])
                     ):

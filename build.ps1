@@ -1,4 +1,4 @@
-param([string]$Unrar = "$env:ProgramFiles\WinRAR\UnRAR.exe", [switch]$PinkFloyd, [switch]$Portable)
+param([string]$Unrar = "$env:ProgramFiles\WinRAR\UnRAR.exe", [switch]$PinkFloyd, [switch]$Portable, [switch]$ShareZips)
 $ErrorActionPreference = 'Stop'
 $originalPath = $env:Path
 Push-Location $PSScriptRoot
@@ -19,7 +19,7 @@ try {
     $entry = 'reader.py'
     $icon = 'assets/reader.ico'
     $versionFile = 'windows-version.txt'
-    if ($PinkFloyd -or $Portable) {
+    if ($PinkFloyd -or $Portable -or $ShareZips) {
         $name = 'B-Library Pink Floyd'
         $entry = 'pink_floyd_reader.py'
         $icon = 'assets/pink-floyd/prism.ico'
@@ -29,12 +29,16 @@ try {
         $metadata = $metadata.Replace('"B-Library"', '"B-Library Pink Floyd"').Replace('"B-Library.exe"', '"B-Library Pink Floyd.exe"')
         [IO.File]::WriteAllText((Join-Path $PSScriptRoot $versionFile), $metadata, [Text.UTF8Encoding]::new($false))
     }
-    if ($Portable) {
+    if ($Portable -or $ShareZips) {
         $env:B_LIBRARY_UNRAR = (Resolve-Path -LiteralPath $Unrar).Path
         & $python -m PyInstaller --workpath build/portable-work --distpath build/portable-stage --noconfirm portable.spec
         if ($LASTEXITCODE) { throw 'Fallo al compilar la edición portable.' }
         & $python publish_portable.py
         if ($LASTEXITCODE) { throw 'Fallo al publicar la edición portable.' }
+        if ($ShareZips) {
+            & $python package_portables.py
+            if ($LASTEXITCODE) { throw 'Fallo al empaquetar las ediciones portables.' }
+        }
         return
     }
     & $python -m PyInstaller --workpath build/qt --noconfirm --onefile --windowed --name $name --icon $icon --version-file $versionFile --add-data 'assets;assets' --exclude-module tkinter --exclude-module PyQt6 --exclude-module PyQt5 --collect-all pypdfium2_raw --add-binary "$Unrar;." $entry

@@ -3,6 +3,7 @@
 import ctypes as ct
 import math
 import os
+import re
 from contextlib import closing
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -89,6 +90,21 @@ def move_page(doc, source, dest):
         raise ValueError("Página fuera de rango.")
     if not raw.FPDF_MovePages(doc, (ct.c_int * 1)(source), 1, dest):
         raise ValueError("No se pudo mover la página.")
+
+
+def page_range(text, count):
+    """Turn a numbered selection into unique, ordered zero-based pages."""
+    pages = {}
+    for block in text.split(","):
+        match = re.fullmatch(r"\s*([0-9]+)(?:\s*-\s*([0-9]+))?\s*", block)
+        if not match:
+            raise ValueError("Indica páginas o intervalos separados por comas, por ejemplo 1,3-5.")
+        first = int(match[1])
+        last = int(match[2] or match[1])
+        if not 1 <= first <= last <= count:
+            raise ValueError(f"El rango debe estar entre 1 y {count}.")
+        pages.update(dict.fromkeys(range(first - 1, last)))
+    return list(pages)
 
 
 def save_copy(doc, original, destination, password=None):

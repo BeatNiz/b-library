@@ -41,10 +41,11 @@ from pdf_document import (
     annotations,
     find_on_page,
     move_page,
+    page_range,
     render_page,
     save_copy,
 )
-from theme import glyph
+from theme import SearchField, glyph
 
 
 class PdfCanvas(QLabel):
@@ -146,6 +147,9 @@ class PdfEditor(QWidget):
         for label, fn in (
             ("Girar 90°", self.rotate),
             ("Mover página…", self.move),
+            ("Insertar páginas de otro PDF…", self.insert_pages),
+            ("Insertar página en blanco", self.insert_blank),
+            ("Exportar páginas…", self.export_pages),
             ("Eliminar página…", self.delete_page),
             ("Imprimir…", self.print_dialog),
             ("Cerrar PDF", self.close_document),
@@ -181,9 +185,7 @@ class PdfEditor(QWidget):
         self.stack.addWidget(work)
         tools = QHBoxLayout()
         body.addLayout(tools)
-        self.query = QLineEdit()
-        self.query.setPlaceholderText("Buscar en el PDF…")
-        self.query.setClearButtonEnabled(True)
+        self.query = SearchField("Buscar en el PDF…")
         self.query.setAccessibleName("Buscar texto en todo el PDF")
         tools.addWidget(self.query, 1)
         self.matches = QLabel()
@@ -293,23 +295,26 @@ class PdfEditor(QWidget):
         if path:
             self.open_document(path)
 
+    def read_document(self, path):
+        try:
+            return pdfium.PdfDocument(path), None
+        except pdfium.PdfiumError as exc:
+            if exc.err_code != raw.FPDF_ERR_PASSWORD:
+                raise
+        password, ok = QInputDialog.getText(self, "PDF protegido", "Contraseña", QLineEdit.Password)
+        if not ok:
+            return None, None
+        return pdfium.PdfDocument(path, password=password), password
+
     def open_document(self, path):
         if not self.may_leave():
             return False
         candidate = None
         password = None
         try:
-            try:
-                candidate = pdfium.PdfDocument(path)
-            except pdfium.PdfiumError as exc:
-                if exc.err_code != raw.FPDF_ERR_PASSWORD:
-                    raise
-                password, ok = QInputDialog.getText(
-                    self, "PDF protegido", "Contraseña", QLineEdit.Password
-                )
-                if not ok:
-                    return False
-                candidate = pdfium.PdfDocument(path, password=password)
+            candidate, password = self.read_document(path)
+            if candidate is None:
+                return False
             if not len(candidate):
                 raise ValueError("El PDF no tiene páginas.")
             candidate.init_forms()
@@ -653,6 +658,86 @@ class PdfEditor(QWidget):
         self.dirty = True
         self.update_header()
         self.rebuild_pages(min(self.index, len(self.doc) - 1))
+
+    def choose_pages(self, title, count, default):
+        text, accepted = QInputDialog.getText(
+            self, title, f"Páginas de 1 a {count} (p. ej., 1,3-5)", text=default
+        )
+        return page_range(text, count) if accepted else None
+
+    def insert_pages(self):
+        if self.page is None or not (self.permissions & 8 or self.allowed(10)):
+            return
+        title = "Insertar páginas de otro PDF"
+        path, _ = QFileDialog.getOpenFileName(self, title, str(self.path.parent), "Documento PDF (*.pdf)")
+        if not path:
+            return
+        try:
+            candidate, _ = self.read_document(path)
+            if candidate is None:
+                return
+            with closing(candidate) as source:
+                if not raw.FPDF_GetDocPermissions(source) & 16:
+                    raise ValueError("El PDF de origen restringe la copia de páginas.")
+                if not len(source):
+                    raise ValueError("El PDF de origen no tiene páginas.")
+                default = f"1-{len(source)}" if len(source) > 1 else "1"
+                pages = self.choose_pages(title, len(source), default)
+                if pages is None:
+                    return
+                index, accepted = QInputDialog.getInt(
+                    self, title, "Posición de la primera página insertada", self.index + 2, 1, len(self.doc) + 1
+                )
+                if not accepted:
+                    return
+                self.clear_page()
+                self.doc.import_pages(source, pages, index - 1)
+        except (OSError, ValueError, pdfium.PdfiumError) as exc:
+            if self.page is None:
+                self.rebuild_pages(self.index)
+            QMessageBox.warning(self, title, str(exc))
+            return
+        self.dirty = True
+        self.update_header()
+        self.rebuild_pages(index - 1)
+
+    def insert_blank(self):
+        if self.page is None or not (self.permissions & 8 or self.allowed(10)):
+            return
+        width, height = self.page.get_size()
+        index = self.index + 1
+        self.clear_page()
+        try:
+            with closing(self.doc.new_page(width, height, index)):
+                pass
+        except pdfium.PdfiumError as exc:
+            self.rebuild_pages(self.index)
+            QMessageBox.warning(self, "Insertar página en blanco", str(exc))
+            return
+        self.dirty = True
+        self.update_header()
+        self.rebuild_pages(index)
+
+    def export_pages(self):
+        if self.doc is None or not self.allowed(4):
+            return
+        title = "Exportar páginas PDF"
+        try:
+            pages = self.choose_pages(title, len(self.doc), str(self.index + 1))
+            if pages is None:
+                return
+            target, _ = QFileDialog.getSaveFileName(
+                self, title, str(self.path.with_stem(self.path.stem + " - páginas")), "Documento PDF (*.pdf)"
+            )
+            if not target:
+                return
+            with closing(pdfium.PdfDocument.new()) as output:
+                output.import_pages(self.doc, pages)
+                save_copy(output, self.path, target)
+        except (OSError, ValueError, pdfium.PdfiumError) as exc:
+            QMessageBox.warning(self, title, str(exc))
+            return
+        self.status.setText("Páginas exportadas · " + Path(target).name)
 
     def print_dialog(self):
         if self.doc is None or not self.allowed(2):
