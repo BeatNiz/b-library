@@ -17,6 +17,7 @@ from PySide6.QtCore import (
     QRect,
     QSize,
     QSettings,
+    QSignalBlocker,
     QThread,
     Signal,
     QTimer,
@@ -70,6 +71,7 @@ from PySide6.QtWidgets import (
 from theme import is_floyd, theme_color, ButtonGlyph, SearchField, glyph
 from archives import ARCHIVE_FORMATS, extract_archive
 from portable_profile import portable_root
+from smart_collections import Rules, SmartCollectionDialog
 from bibliography_dialog import BibliographyDialog
 from folder_settings import includes_contents
 from catalog import (
@@ -508,6 +510,8 @@ class Collection(QWidget):
         self.favorites = favorites
         self._batch_preview = False
         self.group = ""
+        self.smart_name = ""
+        self.smart_rules = {}
         self.displayed_group = None
         self.shelf_nodes = {}
         self.view_key = "favorites/view" if favorites else "catalog/view"
@@ -566,6 +570,27 @@ class Collection(QWidget):
         self.new_shelf.clicked.connect(self.new_folder)
         self.new_shelf.setVisible(not favorites)
         sidebar.addWidget(self.new_shelf)
+        if not favorites:
+            smart_label = QLabel("Colecciones inteligentes")
+            smart_label.setObjectName("section")
+            sidebar.addWidget(smart_label)
+            smart_bar = QHBoxLayout()
+            sidebar.addLayout(smart_bar)
+            self.smart_picker = QComboBox()
+            self.smart_picker.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            self.smart_picker.setAccessibleName("Abrir colección inteligente")
+            self.smart_picker.currentIndexChanged.connect(self.select_smart)
+            smart_bar.addWidget(self.smart_picker, 1)
+            manage = QPushButton("⋯")
+            manage.setAccessibleName("Gestionar colecciones inteligentes")
+            manage.setToolTip(manage.accessibleName())
+            manage.setFixedWidth(38)
+            smart_bar.addWidget(manage)
+            menu = QMenu(manage)
+            menu.addAction("Nueva colección inteligente…", lambda: self.edit_smart(""))
+            self.edit_smart_action = menu.addAction("Editar colección…", lambda: self.edit_smart(self.smart_name))
+            self.remove_smart_action = menu.addAction("Eliminar colección…", self.delete_smart)
+            manage.setMenu(menu)
         split.addWidget(folders)
         folders.setVisible(not favorites)
         shelf = QWidget()
@@ -787,6 +812,76 @@ class Collection(QWidget):
         except (OSError, ValueError, sqlite3.Error, RecursionError) as exc:
             QMessageBox.warning(self, "No se pudo restaurar la copia", str(exc))
 
+    def load_smart_picker(self):
+        self.smart_rules = {
+            name: Rules(*values) for name, *values in self.catalog.db.execute(
+                "SELECT name,query,work_type,format,state,favorite FROM smart_collections ORDER BY name COLLATE NOCASE"
+            )
+        }
+        if self.group or self.smart_name not in self.smart_rules:
+            self.smart_name = ""
+        with QSignalBlocker(self.smart_picker):
+            self.smart_picker.clear()
+            self.smart_picker.addItem("Elegir colección…", "")
+            for name in self.smart_rules:
+                self.smart_picker.addItem(name, name)
+            self.smart_picker.setCurrentIndex(self.smart_picker.findData(self.smart_name))
+        self.update_smart_actions()
+
+    def update_smart_actions(self):
+        self.edit_smart_action.setEnabled(bool(self.smart_name))
+        self.remove_smart_action.setEnabled(bool(self.smart_name))
+        self.smart_picker.setToolTip(self.smart_rules[self.smart_name].description() if self.smart_name
+                                     else "Elige una búsqueda guardada de toda la biblioteca.")
+
+    def select_smart(self):
+        self.open_smart(self.smart_picker.currentData() or "")
+
+    def open_smart(self, name):
+        self.smart_name = name
+        self.group = ""
+        with (QSignalBlocker(self.title_query), QSignalBlocker(self.format_filter),
+              QSignalBlocker(self.state_filter), QSignalBlocker(self.only_favorites)):
+            self.title_query.clear()
+            self.format_filter.setCurrentIndex(0)
+            self.state_filter.setCurrentIndex(0)
+            self.only_favorites.setChecked(False)
+        self.reload()
+
+    def edit_smart(self, existing):
+        rules = self.smart_rules.get(existing) or Rules(
+            query=self.title_query.text().strip(),
+            format=("." + self.format_filter.currentText().lower()) if self.format_filter.currentIndex() else "",
+            state=self.state_filter.currentIndex() - 1, favorite=self.only_favorites.isChecked(),
+        )
+        dialog = SmartCollectionDialog(self, existing, rules, self.smart_rules)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        name = dialog.name.text().strip()
+        try:
+            with self.catalog.db:
+                if existing:
+                    self.catalog.db.execute(
+                        "UPDATE smart_collections SET name=?,query=?,work_type=?,format=?,state=?,favorite=? WHERE name=?",
+                        (name, *dialog.rules(), existing),
+                    )
+                else:
+                    self.catalog.db.execute("INSERT INTO smart_collections VALUES(?,?,?,?,?,?)", (name, *dialog.rules()))
+        except sqlite3.Error as exc:
+            QMessageBox.warning(self, "Colección inteligente", str(exc))
+            return
+        self.open_smart(name)
+
+    def delete_smart(self):
+        if self.smart_name and QMessageBox.question(
+            self, "Eliminar colección inteligente",
+            f"¿Eliminar «{self.smart_name}»? Los títulos seguirán en tu biblioteca.",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        ) == QMessageBox.Yes:
+            with self.catalog.db:
+                self.catalog.db.execute("DELETE FROM smart_collections WHERE name=?", (self.smart_name,))
+            self.open_smart("")
+
     def expanded_folders(self):
         return set(self.settings.value(EXPANDED_FOLDERS_KEY, [""], type=list))
 
@@ -797,6 +892,8 @@ class Collection(QWidget):
         self.settings.setValue(EXPANDED_FOLDERS_KEY, sorted(folders))
 
     def reload(self):
+        if not self.favorites:
+            self.load_smart_picker()
         expanded = self.expanded_folders() if not self.favorites else set()
         entries = self.catalog.shelf_entries(self.favorites, with_completion=True)
         self.folder_panel.setVisible(not self.favorites or bool(entries))
@@ -836,10 +933,16 @@ class Collection(QWidget):
         current = nodes.get(self.group, root)
         if current is not root and self.group != self.displayed_group:
             self.tree.scrollToItem(current)
-        self.tree.setCurrentItem(current)
+        self.tree.setCurrentItem(None if self.smart_name else current)
         self.shelf_nodes = nodes
         self.tree.blockSignals(False)
-        self.selected_folder(self.tree.currentItem())
+        if self.smart_name:
+            self.refresh_folder_button.setEnabled(False)
+            self.refresh_folder_shortcut.setEnabled(False)
+            self.folder_completion.clear()
+            self.reload_files()
+        else:
+            self.selected_folder(self.tree.currentItem())
 
         if not self.favorites:
             self.refresh_next_read()
@@ -891,6 +994,11 @@ class Collection(QWidget):
     def selected_folder(self, item, *_):
         if item is None:
             return
+        if self.smart_name:
+            self.smart_name = ""
+            with QSignalBlocker(self.smart_picker):
+                self.smart_picker.setCurrentIndex(0)
+            self.update_smart_actions()
         self.group = item.data(0, Qt.UserRole) or ""
         can_refresh = bool(self.group) and not self.favorites
         self.refresh_folder_button.setEnabled(can_refresh)
@@ -907,17 +1015,23 @@ class Collection(QWidget):
         fmt = self.format_filter.currentText().lower() if self.format_filter.currentIndex() else ""
         state = self.state_filter.currentIndex() - 1
         only_fav = (self.favorites and not self.group) or self.only_favorites.isChecked()
+        rules = self.smart_rules.get(self.smart_name, Rules())
+        smart_terms = search_terms(rules.query)
         records = self.catalog.db.execute(
             f"SELECT f.path,f.favorite,f.read_state,f.volume_order,r.page,f.title,f.completed_at{extra_sql} FROM library_files f "
             "LEFT JOIN recent r ON f.path=r.path WHERE (?='' OR f.shelf=? OR (? AND instr(f.shelf, ? || '/')=1)) "
-            "AND (?=-1 OR f.read_state=?) AND (?=0 OR f.favorite=1)",
-            (self.group, self.group, self.favorites, self.group, state, state, only_fav),
+            "AND (?=-1 OR f.read_state=?) AND (?=0 OR f.favorite=1) "
+            "AND (?='' OR f.work_type=?) AND (?=-1 OR f.read_state=?)",
+            (self.group, self.group, self.favorites, self.group, state, state, only_fav or rules.favorite,
+             rules.work_type, rules.work_type, rules.state, rules.state),
         )
         series = self.group in self.catalog.series()
         rows = [
             r
             for r in records
             if (not fmt or Path(r[0]).suffix.lower() == "." + fmt)
+            and (not rules.format or Path(r[0]).suffix.lower() == rules.format)
+            and (not smart_terms or matches_title(f"{r[5]} {Path(r[0]).stem}", smart_terms))
             and (not query or matches_title(f"{r[5]} {Path(r[0]).stem}", terms))
         ]
         rows.sort(key=lambda r: volume_key((r[0], r[3] if series else None), r[5]))
@@ -961,13 +1075,13 @@ class Collection(QWidget):
         if gallery:
             self.model.invisibleRootItem().appendRows(gallery)
         self.heading.setText(
-            self.group.rpartition("/")[2]
+            self.smart_name or self.group.rpartition("/")[2]
             or ("Favoritos" if self.favorites else "Todos los archivos")
         )
-        self.heading.setToolTip(self.group or self.heading.text())
+        self.heading.setToolTip(rules.description() if self.smart_name else self.group or self.heading.text())
         self.empty.setText(
             "No hay títulos con estos filtros."
-            if query or fmt or state >= 0 or self.only_favorites.isChecked()
+            if self.smart_name or query or fmt or state >= 0 or self.only_favorites.isChecked()
             else (
                 "Esta carpeta está vacía."
                 if self.group and self.favorites
@@ -979,10 +1093,11 @@ class Collection(QWidget):
             )
         )
         self.apply_view()
-        if self.displayed_group != self.group:
+        view_key = ("smart", self.smart_name) if self.smart_name else self.group
+        if self.displayed_group != view_key:
             self.icons.scrollToTop()
             self.details.scrollToTop()
-            self.displayed_group = self.group
+            self.displayed_group = view_key
 
     def choose_columns(self):
         dialog = QDialog(self)
@@ -1289,13 +1404,15 @@ class Collection(QWidget):
                 index.siblingAtColumn(PAGE_COLUMN), page_text(state, item.data(LAST_PAGE))
             )
         self.model.dataChanged.emit(index, index)
-        if self.state_filter.currentIndex() not in (0, state + 1):
+        if (self.state_filter.currentIndex() not in (0, state + 1)
+                or self.smart_rules.get(self.smart_name, Rules()).state not in (-1, state)):
             self.remove_visible_row(index)
         self.reading_changed.emit()
 
     def favorite_settled(self, index):
         if (
             (self.favorites and not self.group) or self.only_favorites.isChecked()
+            or self.smart_rules.get(self.smart_name, Rules()).favorite
         ) and not index.data(FAVORITE):
             self.remove_visible_row(index)
 
@@ -1567,6 +1684,8 @@ class Collection(QWidget):
             QMessageBox.warning(self, title, str(exc))
 
     def centralize(self, *, paths=None):
+        if self.smart_name and paths is None:
+            paths = [self.model.item(row).data() for row in range(self.model.rowCount())]
         selection = paths is not None
         scope = "" if selection else self.group
         if selection and not paths:

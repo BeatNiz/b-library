@@ -134,6 +134,12 @@ class Catalog:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS library_moves(src TEXT PRIMARY KEY,dst TEXT NOT NULL,digest TEXT NOT NULL)"
             )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS smart_collections("
+                "name TEXT PRIMARY KEY COLLATE NOCASE, query TEXT NOT NULL, "
+                "work_type TEXT NOT NULL, format TEXT NOT NULL, state INTEGER NOT NULL, "
+                "favorite INTEGER NOT NULL)"
+            )
             columns = {row[1] for row in db.execute("PRAGMA table_info(library_files)")}
             if "favorite" not in columns:
                 db.execute(

@@ -136,6 +136,72 @@ class LibraryTests(unittest.TestCase):
         self.window = Reader()
         self.addCleanup(self.window.close)
 
+    def test_smart_collection_tracks_books_across_shelves_and_backups(self):
+        from smart_collections import SmartCollectionDialog
+
+        w = self.window
+        panel = w.collection
+        first, other, new = (self.root / f"Serie {i}.cbz" for i in (1, 2, 3))
+        for path, kind in ((first, "Manga"), (other, "Libro")):
+            path.touch()
+            w.catalog.add([path], w.catalog.add_shelf("", path.stem))
+            fields, _, page = w.catalog.bibliography(path)
+            fields["work_type"] = kind
+            w.catalog.save_bibliography(path, fields, 0, page)
+
+        def save(dialog):
+            dialog.name.setText("Manga pendiente")
+            dialog.kind.setCurrentText("Manga")
+            dialog.state.setCurrentText("Sin empezar")
+            return QDialog.Accepted
+
+        panel.title_query.setText("serie")
+        with patch.object(SmartCollectionDialog, "exec", save):
+            panel.edit_smart("")
+        self.assertEqual(panel.heading.text(), "Manga pendiente")
+        self.assertEqual(panel.title_query.text(), "")
+        self.assertEqual(panel.model.item(0).data(), str(first))
+        self.assertEqual(panel.model.rowCount(), 1)
+        self.assertEqual(panel.smart_rules[panel.smart_name].query, "serie")
+        panel.toggle_read(panel.model.index(0, 0))
+        self.assertEqual(panel.model.rowCount(), 0)
+        new.touch()
+        w.catalog.add([new])
+        fields, _, page = w.catalog.bibliography(new)
+        fields["work_type"] = "Manga"
+        w.catalog.save_bibliography(new, fields, 0, page)
+        panel.reload()
+        self.assertEqual(panel.model.item(0).data(), str(new))
+        panel.tree.setCurrentItem(panel.shelf_nodes[""])
+        self.assertEqual(panel.model.rowCount(), 3)
+        panel.smart_picker.setCurrentIndex(1)
+        self.assertEqual(panel.model.rowCount(), 1)
+
+        def rename(dialog):
+            dialog.name.setText("Mangas terminados")
+            dialog.state.setCurrentText("Terminado")
+            return QDialog.Accepted
+
+        with patch.object(SmartCollectionDialog, "exec", rename):
+            panel.edit_smart(panel.smart_name)
+        self.assertEqual(panel.model.item(0).data(), str(first))
+        backup = self.root / "inteligentes.blibrary"
+        export_library(w.db, backup)
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+            panel.delete_smart()
+        self.assertEqual(panel.model.rowCount(), 3)
+        self.assertEqual(panel.smart_picker.count(), 1)
+        restore_library(w.db, read_backup(backup), {})
+        panel.reload()
+        panel.smart_picker.setCurrentIndex(1)
+        self.assertEqual(panel.smart_name, "Mangas terminados")
+        self.assertEqual(panel.model.item(0).data(), str(first))
+        legacy = json.loads(backup.read_text("utf8"))
+        legacy["version"] = 4
+        del legacy["tables"]["smart_collections"]
+        backup.write_text(json.dumps(legacy), "utf8")
+        self.assertEqual(read_backup(backup)["smart_collections"], [])
+
     def test_folder_expansion_survives_reload_and_restart(self):
         panel = self.window.collection
         catalog = panel.catalog

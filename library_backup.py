@@ -6,7 +6,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from catalog import BIB_FIELDS, CATALOG_FORMATS, completion_text, folder_name, validate_bibliography
+from catalog import WORK_TYPES, STATES, BIB_FIELDS, CATALOG_FORMATS, completion_text, folder_name, validate_bibliography
 
 COLUMNS = {
     "shelves": "name,is_series,favorite,is_read,completed_at",
@@ -15,6 +15,7 @@ COLUMNS = {
     + ",completed_at",
     "recent": "path,page,used",
     "reading_modes": "path,manga,spread",
+    "smart_collections": "name,query,work_type,format,state,favorite",
     "bookmarks": "path,page,name,tags",
 }
 
@@ -39,7 +40,7 @@ def export_library(db, destination):
     try:
         with tmp:
             json.dump(
-                {"format": "B-Library", "version": 4, "tables": tables}, tmp, ensure_ascii=False
+                {"format": "B-Library", "version": 5, "tables": tables}, tmp, ensure_ascii=False
             )
         os.replace(tmp.name, destination)
     finally:
@@ -52,10 +53,12 @@ def read_backup(source):
     if (
         not isinstance(data, dict)
         or data.get("format") != "B-Library"
-        or data.get("version") not in (1, 2, 3, 4)
+        or data.get("version") not in (1, 2, 3, 4, 5)
     ):
         raise ValueError("Selecciona una copia de B-Library compatible.")
     tables = data.get("tables")
+    if isinstance(tables, dict) and data["version"] < 5:
+        tables.setdefault("smart_collections", [])
     if not isinstance(tables, dict) or set(tables) != set(COLUMNS):
         raise ValueError("La copia está incompleta.")
     for table, cols in COLUMNS.items():
@@ -77,6 +80,15 @@ def read_backup(source):
                 row.append(None)
             if not isinstance(row, list) or len(row) != len(columns):
                 raise ValueError("La copia contiene una fila inválida.")
+            if table == "smart_collections":
+                name, query, kind, fmt, state, favorite = row
+                if (any(not isinstance(v, str) or "\0" in v for v in row[:4])
+                    or not name.strip() or kind not in WORK_TYPES
+                    or (fmt and fmt not in CATALOG_FORMATS)
+                    or type(state) is not int or state not in range(-1, len(STATES))
+                    or type(favorite) is not int or favorite not in (0, 1)):
+                    raise ValueError("La copia contiene una colección inteligente inválida.")
+                continue
             if table == "library_files":
                 validate_bibliography(dict(zip(BIB_FIELDS, row[5:])))
             if table in ("shelves", "library_files") and row[-1] is not None:
@@ -128,7 +140,7 @@ def read_backup(source):
 
 def match_locations(tables, root):
     """Only auto-link a unique filename on both sides; keep ambiguous paths for manual repair."""
-    paths = {Path(row[0]) for table in COLUMNS if table != "shelves" for row in tables[table]}
+    paths = {Path(row[0]) for table in COLUMNS if COLUMNS[table].startswith("path,") for row in tables[table]}
     missing = {p for p in paths if not p.is_file()}
     counts = Counter(p.name.casefold() for p in paths)
     candidates = defaultdict(list)
@@ -159,7 +171,7 @@ def restore_library(db, tables, locations):
         for table, cols in COLUMNS.items():
             db.execute(f"DELETE FROM {table}")
             rows = tables[table]
-            if locations and table != "shelves":
+            if locations and cols.startswith("path,"):
                 rows = ((str(locations.get(Path(path), path)), *rest) for path, *rest in rows)
             placeholders = ",".join("?" for _ in cols.split(","))
             db.executemany(f"INSERT INTO {table}({cols}) VALUES({placeholders})", rows)
