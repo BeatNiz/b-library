@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLabel,
     QMessageBox,
+    QMenu,
     QPlainTextEdit,
     QProgressDialog,
     QPushButton,
@@ -45,6 +46,8 @@ from PySide6.QtWidgets import (
 
 from books import Book
 from balloon_preview import BalloonPreview
+from ht_styles import StyleChange, StyleDialog
+from lettering import STYLE_NAMES, project_styles
 from lettering import composite, dialogue_fit, draw_layer, export_comic, page_image, read_project, write_project
 from theme import ASSETS, bundled_family, cover_art, glyph
 
@@ -249,6 +252,14 @@ class LetterDialog(QDialog):
         body.addLayout(controls, 1)
         form = QFormLayout()
         controls.addLayout(form)
+        self.style_choice = QComboBox()
+        self.style_choice.setToolTip("Los globos vinculados se actualizan desde Estilos del proyecto.")
+        self.style_choice.addItem("Individual", None)
+        for key, name in STYLE_NAMES.items():
+            self.style_choice.addItem(name, key)
+        form.addRow("Estilo del proyecto", self.style_choice)
+        self.extra_format = {k: existing[k] for k in ("spacing","align","outline","outline_color")
+                             if existing and k in existing}
         row = QHBoxLayout()
         self.family = QComboBox()
         self.family.addItems(editor.fonts)
@@ -257,7 +268,7 @@ class LetterDialog(QDialog):
             self.family.addItem(family)
         self.family.setCurrentText(family)
         row.addWidget(self.family, 1)
-        add = QPushButton("Añadir fuente…")
+        self.add_font_button = add = QPushButton("Añadir fuente…")
         add.clicked.connect(self.add_font)
         row.addWidget(add)
         form.addRow("Fuente", row)
@@ -318,13 +329,34 @@ class LetterDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        self.style_choice.currentIndexChanged.connect(self.select_style)
+        if existing and existing.get("style"):
+            self.style_choice.setCurrentIndex(self.style_choice.findData(existing["style"]))
         self.text.setFocus()
+
+    def select_style(self):
+        key = self.style_choice.currentData()
+        if key:
+            style = self.editor.styles[key]
+            if self.family.findText(style["font"]) < 0:
+                self.family.addItem(style["font"])
+            self.family.setCurrentText(style["font"])
+            self.size.setValue(style["size"])
+            self.set_ink(style["color"])
+            self.extra_format = {k: style[k] for k in ("spacing","align","outline","outline_color")}
+        for control in (self.family,self.size,self.ink,self.add_font_button):
+            control.setEnabled(not key)
+        self.refresh_preview()
 
     def draft(self):
         area = self.preview.area
         layer = {"kind": "text", "rect": [area.x(), area.y(), area.width(), area.height()],
                  "font": self.family.currentText(), "size": self.size.value(), "color": self.color,
                  "text": self.text.toPlainText().strip()}
+        layer.update(self.extra_format)
+        key = self.style_choice.currentData()
+        if key:
+            layer.update(self.editor.styles[key], style=key)
         if not self.auto_fit.isChecked():
             layer["auto_fit"] = False
         return layer
@@ -394,6 +426,7 @@ class LetteringEditor(QWidget):
         self.book = self.base = self.project = None
         self.index = 0
         self.layers = {}
+        self.styles = project_styles()
         self.history = QUndoStack(self)
         load_studio_fonts()
         self.system_fonts = sorted(QFontDatabase.families(), key=str.casefold)
@@ -459,6 +492,12 @@ class LetteringEditor(QWidget):
         self.tool_buttons["mask"].setChecked(True)
         self.paint_color = action("Fondo", self.pick_color)
         rail.addWidget(self.paint_color)
+        styles_button = QPushButton("Estilos del proyecto")
+        styles_menu = QMenu(styles_button)
+        for key, label in STYLE_NAMES.items():
+            styles_menu.addAction(label + "…", lambda checked=False, k=key: self.edit_style(k))
+        styles_button.setMenu(styles_menu)
+        rail.addWidget(styles_button)
         self.set_color("#ffffff")
         rail.addWidget(QLabel("Grosor del pincel"))
         self.width = QSpinBox()
@@ -616,6 +655,16 @@ class LetteringEditor(QWidget):
                 self.letter(layer["rect"], i)
                 break
 
+    def edit_style(self, key):
+        if self.book is None:
+            return
+        dialog = StyleDialog(self, key)
+        if dialog.exec() == QDialog.Accepted:
+            style = dialog.definition()
+            if style != self.styles[key]:
+                self.history.push(StyleChange(self, key, style))
+        dialog.deleteLater()
+
     def letter(self, rect, position=None):
         old = self.layers[self.index][position] if position is not None else None
         dialog = LetterDialog(self, old, rect, position)
@@ -675,9 +724,9 @@ class LetteringEditor(QWidget):
         project = target if target.suffix.lower() == ".bht" else None
         book = None
         try:
-            layers, index = {}, 0
+            layers, index, styles = {}, 0, project_styles()
             if project:
-                source, count, index, layers = read_project(project)
+                source, count, index, layers, styles = read_project(project, with_styles=True)
                 if not source.is_file():
                     found, _ = QFileDialog.getOpenFileName(
                         self, f"Localizar {source.name}", "", f"Archivo original (*{source.suffix})"
@@ -699,6 +748,7 @@ class LetteringEditor(QWidget):
         if self.book:
             self.book.close()
         self.history.clear()
+        self.styles = styles
         self.book, self.index, self.project, self.base, self.layers = (
             book,
             index,
@@ -726,7 +776,7 @@ class LetteringEditor(QWidget):
                 return False
             path = Path(name)
         try:
-            write_project(path, self.book, self.index, self.layers)
+            write_project(path, self.book, self.index, self.layers, self.styles)
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, "No se pudo guardar", str(exc))
             return False

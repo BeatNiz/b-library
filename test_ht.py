@@ -202,6 +202,91 @@ class StudioTests(unittest.TestCase):
         with closing(Book(target)) as book:
             self.assertEqual(page_image(book, 0).convertToFormat(applied.format()), applied)
 
+    def test_shared_project_styles_across_pages_history_and_export(self):
+        from ht_styles import StyleDialog
+        from lettering import project_styles
+
+        ht = self.ht
+        self.assertTrue(ht.open_document(self.source))
+        def add(key, rect):
+            def link(dialog):
+                dialog.text.setPlainText("Una voz")
+                dialog.style_choice.setCurrentIndex(dialog.style_choice.findData(key))
+                self.assertFalse(dialog.family.isEnabled())
+                return QDialog.Accepted
+            with patch.object(LetterDialog, "exec", link):
+                ht.letter(rect)
+        add("dialogue", [15, 10, 220, 60])
+        add("shout", [15, 130, 220, 60])
+        first_before = ht.canvas.image.copy()
+        shout = ht.layers[0][1].copy()
+        ht.show_page(1)
+        add("dialogue", [15, 10, 220, 60])
+        second_before = ht.canvas.image.copy()
+        def edit(dialog):
+            dialog.show()
+            self.app.processEvents()
+            dialog.size.setValue(24)
+            dialog.spacing.setValue(145)
+            dialog.align.setCurrentIndex(dialog.align.findData("left"))
+            dialog.outline.setValue(2)
+            dialog.set_color("color","#a41166")
+            return QDialog.Accepted
+        with patch.object(StyleDialog,"exec",edit):
+            ht.edit_style("dialogue")
+        definition = ht.styles["dialogue"].copy()
+        second_after = ht.canvas.image.copy()
+        self.assertNotEqual(second_before,second_after)
+        self.assertEqual(ht.layers[0][1],shout)
+        for page in (0,1):
+            for key,value in definition.items():
+                self.assertEqual(ht.layers[page][0][key], value)
+        ht.history.undo()
+        self.assertEqual(ht.canvas.image,second_before)
+        ht.history.redo()
+        self.assertEqual(ht.canvas.image,second_after)
+        ht.show_page(0)
+        first_after = ht.canvas.image.copy()
+        self.assertNotEqual(first_after,first_before)
+        project = self.root / "Estilos.bht"
+        with patch.object(QFileDialog, "getSaveFileName", return_value=(str(project),"")):
+            self.assertTrue(ht.save())
+        ht.close_document()
+        self.assertTrue(ht.open_document(project))
+        self.assertEqual(ht.styles["dialogue"],definition)
+        self.assertEqual(ht.canvas.image,first_after)
+        out = self.root / "Final.cbz"
+        self.assertTrue(export_comic(out,ht.book,ht.layers,lambda _: True))
+        with closing(Book(out)) as book:
+            for i,image in enumerate((first_after,second_after)):
+                self.assertEqual(page_image(book,i).convertToFormat(image.format()),image)
+        def detach(dialog):
+            self.assertEqual(dialog.style_choice.currentData(),"dialogue")
+            dialog.style_choice.setCurrentIndex(0)
+            return QDialog.Accepted
+        with patch.object(LetterDialog,"exec",detach):
+            ht.letter(ht.layers[0][0]["rect"],0)
+        self.assertNotIn("style",ht.layers[0][0])
+        self.assertEqual(ht.canvas.image,first_after)
+        ht.history.undo()
+        self.assertTrue(ht.open_document(self.source))
+        self.assertEqual(ht.styles,project_styles())
+
+    def test_legacy_project_opens_with_individual_globes(self):
+        import json
+        from lettering import project_styles
+
+        layer = dict(kind="text", rect=[40, 50, 140, 80], font="Comic Neue",
+                     size=24, color="#111111", text="Original")
+        project = self.root / "Anterior.bht"
+        project.write_text(json.dumps(dict(version=1, source=self.source.name, pages=2,
+                                           page=0, layers={"0": [layer]})), "utf8")
+        self.assertTrue(self.ht.open_document(project))
+        self.assertEqual(self.ht.styles, project_styles())
+        self.assertEqual(self.ht.layers[0][0], layer)
+        self.assertTrue(self.ht.save())
+        self.assertEqual(read_project(project)[3][0][0], layer)
+
     def test_cancel_safety_fonts_and_pdf(self):
         ht = self.ht
         pdf = self.root / "Prueba.pdf"

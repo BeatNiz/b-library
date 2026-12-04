@@ -83,6 +83,8 @@ Entra en **HT**, en el extremo derecho de las pestañas, o usa **Abrir en HT…*
 3. **Guardar proyecto…** crea un archivo `.bht` con las ediciones por página. Conserva también el documento original. Puedes volver a abrir el proyecto desde HT y localizar el original si lo has movido.
 4. **Exportar cómic…** genera un CBR o CBZ completo. Las páginas editadas se exportan como PNG. Las imágenes sin ediciones conservan sus datos originales. Las páginas PDF se rasterizan a 144 ppp, con el límite de trabajo de 12 megapíxeles y 16 000 píxeles por lado.
 
+En **Rotular → Estilo del proyecto**, elige **Diálogo**, **Narrador** o **Grito** para vincular el globo. Desde **Estilos del proyecto** puedes cambiar la fuente, el tamaño, la tinta, la alineación, el interlineado y el contorno. **Aplicar al proyecto** actualiza todos los globos vinculados de todas las páginas en una sola operación que puedes deshacer. Cada globo conserva su texto, área y opción de ajuste. Si eliges **Individual**, el globo conserva su apariencia y puedes editarlo por separado. Guarda el archivo `.bht` para conservar los estilos y sus vínculos.
+
 La paleta inicial incluye Comic Neue, Bangers y Kalam junto con siete familias de Windows. **Añadir fuente…** permite incorporar otras familias instaladas y recuerda la selección. Al abrir un proyecto en otro equipo, instala sus fuentes adicionales para reproducir la misma rotulación. Las tres fuentes incluidas se distribuyen bajo la SIL Open Font License, disponible junto a cada archivo en `assets/fonts`.
 
 ## PE · PDF Editor

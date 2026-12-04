@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QPointF, QRectF, QSaveFile, Qt
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen, QTextLayout, QTextOption, QTextCharFormat
 
 from books import MAX_ENTRY
 from catalog import FORMATS
@@ -35,12 +35,97 @@ def stroke_path(points):
 DIALOGUE_FLAGS = Qt.AlignCenter | Qt.TextWordWrap
 
 
+STYLE_NAMES = {"dialogue": "Diálogo", "narrator": "Narrador", "shout": "Grito"}
+
+
+def project_styles():
+    base = dict(
+        font="Comic Neue",
+        size=36,
+        color="#16151b",
+        align="center",
+        spacing=100,
+        outline=0,
+        outline_color="#ffffff",
+    )
+    return {
+        "dialogue": dict(base),
+        "narrator": dict(base, font="Georgia", size=30, align="left"),
+        "shout": dict(base, font="Bangers", size=48, outline=1),
+    }
+
+
+def valid_style(style):
+    def rgb(value):
+        return isinstance(value, str) and re.fullmatch("#[0-9A-Fa-f]{6}", value)
+
+    return (
+        isinstance(style, dict)
+        and set(style) == set(project_styles()["dialogue"])
+        and isinstance(style["font"], str)
+        and bool(style["font"].strip())
+        and rgb(style["color"])
+        and rgb(style["outline_color"])
+        and style["align"] in ("left", "center", "right")
+        and type(style["size"]) is int
+        and 1 <= style["size"] <= 512
+        and type(style["spacing"]) is int
+        and 60 <= style["spacing"] <= 200
+        and type(style["outline"]) is int
+        and 0 <= style["outline"] <= 12
+    )
+
+
+def styled_lines(layer, size):
+    """Shape text once per layout, using the same line positions for measuring and painting."""
+    font = QFont(layer["font"])
+    font.setPixelSize(size)
+    pad = layer["outline"] / 2
+    width = max(0, layer["rect"][2] - 2 * pad)
+    layouts = []
+    y = bottom = widest = 0
+    for paragraph in layer["text"].split("\n"):
+        layout = QTextLayout(paragraph, font)
+        option = QTextOption()
+        option.setWrapMode(QTextOption.WordWrap)
+        layout.setTextOption(option)
+        if paragraph and layer["outline"]:
+            fmt = QTextCharFormat()
+            pen = QPen(QColor(layer["outline_color"]), layer["outline"])
+            pen.setJoinStyle(Qt.RoundJoin)
+            fmt.setTextOutline(pen)
+            fmt.setForeground(QColor(layer["color"]))
+            span = QTextLayout.FormatRange()
+            span.start, span.length, span.format = (
+                0,
+                len(paragraph.encode("utf-16-le")) // 2,
+                fmt,
+            )
+            layout.setFormats([span])
+        layout.beginLayout()
+        while (line := layout.createLine()).isValid():
+            line.setLineWidth(width)
+            natural = line.naturalTextWidth()
+            remaining = width - natural
+            x = {"left": 0, "center": remaining / 2, "right": remaining}[layer["align"]]
+            line.setPosition(QPointF(pad + x, y))
+            widest = max(widest, natural)
+            bottom = max(bottom, y + line.height())
+            y += line.height() * layer["spacing"] / 100
+        layout.endLayout()
+        layouts.append(layout)
+    return layouts, widest + 2 * pad, bottom + 2 * pad
+
+
 def dialogue_fit(layer):
     """Return the rendered pixel size and whether any text would be clipped."""
     area = QRectF(*layer["rect"])
     font = QFont(layer["font"])
 
     def fits(size):
+        if "align" in layer:
+            _, width, height = styled_lines(layer, size)
+            return width <= area.width() and height <= area.height()
         font.setPixelSize(size)
         bounds = QFontMetricsF(font).boundingRect(area, DIALOGUE_FLAGS, layer["text"])
         return bounds.width() <= area.width() and bounds.height() <= area.height()
@@ -82,7 +167,13 @@ def draw_layer(painter, layer, fit=None):
     painter.setFont(font)
     painter.save()
     painter.setClipRect(rect, Qt.IntersectClip)
-    painter.drawText(rect, DIALOGUE_FLAGS, layer["text"])
+    if "align" in layer:
+        layouts, _, height = styled_lines(layer, size)
+        origin = QPointF(rect.x(), rect.y()+(rect.height()-height+layer["outline"])/2)
+        for layout in layouts:
+            layout.draw(painter, origin)
+    else:
+        painter.drawText(rect, DIALOGUE_FLAGS, layer["text"])
     painter.restore()
 
 
@@ -100,7 +191,7 @@ def composite(base, layers):
     return image
 
 
-def write_project(target, book, index, layers):
+def write_project(target, book, index, layers, styles=None):
     target = Path(target)
     if target.suffix.lower() != ".bht":
         raise ValueError("El proyecto debe tener la extensión .bht.")
@@ -108,8 +199,16 @@ def write_project(target, book, index, layers):
         source = os.path.relpath(book.path, target.resolve().parent)
     except ValueError:  # Different Windows volumes.
         source = str(book.path)
+    if styles is None:
+        styles = project_styles()
+        for items in layers.values():
+            for layer in items:
+                key = layer.get("style")
+                if key in styles:
+                    styles[key] = {field: layer[field] for field in styles[key]}
     data = json.dumps(
-        {"version": 1, "source": source, "pages": book.count, "page": index, "layers": layers},
+        {"version": 2, "source": source, "pages": book.count, "page": index, "layers": layers,
+         "styles": styles},
         ensure_ascii=False,
     ).encode("utf8")
     output = QSaveFile(str(target))
@@ -154,12 +253,12 @@ def valid_layer(layer):
     )
 
 
-def read_project(target):
+def read_project(target, *, with_styles=False):
     target = Path(target)
     data = json.loads(target.read_text("utf8"))
     if (
         not isinstance(data, dict)
-        or data.get("version") != 1
+        or data.get("version") not in (1, 2)
         or not isinstance(data.get("source"), str)
     ):
         raise ValueError("Proyecto HT incompatible.")
@@ -173,6 +272,9 @@ def read_project(target):
         or not isinstance(data.get("layers"), dict)
     ):
         raise ValueError("El proyecto no tiene una fuente o página válida.")
+    styles = data.get("styles") if data["version"] == 2 else project_styles()
+    if not isinstance(styles, dict) or set(styles) != set(STYLE_NAMES) or not all(valid_style(v) for v in styles.values()):
+        raise ValueError("Los estilos del proyecto son inválidos.")
     layers = {}
     for key, items in data["layers"].items():
         if (
@@ -183,8 +285,18 @@ def read_project(target):
             or not all(valid_layer(item) for item in items)
         ):
             raise ValueError("El proyecto contiene una edición inválida.")
+        for layer in items:
+            if "style" in layer:
+                if layer["kind"] != "text" or not isinstance(layer["style"],str) or layer["style"] not in styles:
+                    raise ValueError("El globo hace referencia a un estilo desconocido.")
+                layer.update(styles[layer["style"]])
+            elif layer["kind"] == "text" and "align" in layer:
+                style = {k: layer.get(k) for k in styles["dialogue"]}
+                if not valid_style(style):
+                    raise ValueError("El formato del globo es inválido.")
         layers[int(key)] = items
-    return source, count, index, layers
+    result = source, count, index, layers
+    return (*result, styles) if with_styles else result
 
 
 def comic_pages(book, layers, progress):
