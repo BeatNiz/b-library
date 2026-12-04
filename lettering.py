@@ -191,7 +191,7 @@ def composite(base, layers):
     return image
 
 
-def write_project(target, book, index, layers, styles=None):
+def write_project(target, book, index, layers, styles=None, *, direction="ltr"):
     target = Path(target)
     if target.suffix.lower() != ".bht":
         raise ValueError("El proyecto debe tener la extensión .bht.")
@@ -207,7 +207,7 @@ def write_project(target, book, index, layers, styles=None):
                 if key in styles:
                     styles[key] = {field: layer[field] for field in styles[key]}
     data = json.dumps(
-        {"version": 2, "source": source, "pages": book.count, "page": index, "layers": layers,
+        {"version": 3, "direction": direction, "source": source, "pages": book.count, "page": index, "layers": layers,
          "styles": styles},
         ensure_ascii=False,
     ).encode("utf8")
@@ -247,18 +247,20 @@ def valid_layer(layer):
         and isinstance(layer.get("text"), str)
         and isinstance(layer.get("font"), str)
         and bool(layer["font"])
+        and type(layer.get("reviewed", False)) is bool
+        and type(layer.get("script_rank", 0)) is int and layer.get("script_rank", 0) >= 0
         and type(layer.get("auto_fit", True)) is bool
         and type(layer.get("size")) is int
         and 1 <= layer["size"] <= 512
     )
 
 
-def read_project(target, *, with_styles=False):
+def read_project(target, *, with_styles=False, with_script=False):
     target = Path(target)
     data = json.loads(target.read_text("utf8"))
     if (
         not isinstance(data, dict)
-        or data.get("version") not in (1, 2)
+        or data.get("version") not in (1, 2, 3)
         or not isinstance(data.get("source"), str)
     ):
         raise ValueError("Proyecto HT incompatible.")
@@ -272,9 +274,12 @@ def read_project(target, *, with_styles=False):
         or not isinstance(data.get("layers"), dict)
     ):
         raise ValueError("El proyecto no tiene una fuente o página válida.")
-    styles = data.get("styles") if data["version"] == 2 else project_styles()
+    styles = data.get("styles") if data["version"] >= 2 else project_styles()
     if not isinstance(styles, dict) or set(styles) != set(STYLE_NAMES) or not all(valid_style(v) for v in styles.values()):
         raise ValueError("Los estilos del proyecto son inválidos.")
+    direction = data.get("direction") if data["version"] >= 3 else None
+    if data["version"] >= 3 and direction not in ("ltr", "rtl"):
+        raise ValueError("El sentido de lectura del guion es inválido.")
     layers = {}
     for key, items in data["layers"].items():
         if (
@@ -296,6 +301,8 @@ def read_project(target, *, with_styles=False):
                     raise ValueError("El formato del globo es inválido.")
         layers[int(key)] = items
     result = source, count, index, layers
+    if with_script:
+        return *result, styles, direction
     return (*result, styles) if with_styles else result
 
 

@@ -287,6 +287,76 @@ class StudioTests(unittest.TestCase):
         self.assertTrue(self.ht.save())
         self.assertEqual(read_project(project)[3][0][0], layer)
 
+    def test_page_script_order_navigation_review_and_export(self):
+        ht = self.ht
+        self.window.db.execute("INSERT INTO reading_modes VALUES(?,1,0)", (str(self.source),))
+        self.window.db.commit()
+        self.window.show()
+        QTest.mouseClick(self.window.ht_tab, Qt.LeftButton)
+        self.assertTrue(ht.open_document(self.source))
+        self.assertEqual(ht.script_direction, "rtl")
+        def add(text, rect):
+            ht.change(dict(kind="text", font="Comic Neue", size=12,
+                           color="#171717", text=text, rect=rect))
+        add("Abajo", [20, 130, 64, 28])
+        ht.change(dict(kind="mask", rect=[5, 5, 8, 8], color="#ffffff"))
+        add("Izquierda", [20, 25, 64, 28])
+        add("Derecha", [200, 22, 64, 28])
+        original_order = [layer["kind"] for layer in ht.layers[0]]
+        ht.script_button.click()
+        self.app.processEvents()
+        script = ht.script
+        self.assertEqual(script.keys, [3, 2, 0])
+        script.direction.setCurrentIndex(0)
+        self.assertEqual(script.keys, [2, 3, 0])
+        row = script.rows.item(1)
+        QTest.mouseClick(script.rows.viewport(), Qt.LeftButton,
+                         pos=script.rows.visualItemRect(row).center())
+        self.assertEqual(ht.canvas.script_active, 3)
+        self.assertGreater(ht.canvas.zoom, 1)
+        self.assertTrue(ht.canvas.viewport().rect().contains(ht.canvas.mapFromScene(QPointF(232, 36))))
+        row.setCheckState(Qt.Checked)
+        self.assertTrue(ht.layers[0][3]["reviewed"])
+        self.assertIn("1 de 3", script.status.text())
+        script.up.click()
+        self.assertEqual(script.keys,[3, 2, 0])
+        self.assertEqual([layer["kind"] for layer in ht.layers[0]], original_order)
+        ht.history.undo()
+        self.assertEqual(script.keys,[2, 3, 0])
+        ht.history.redo()
+        def rewrite(dialog):
+            dialog.text.setPlainText("Nueva traducción")
+            return QDialog.Accepted
+        with patch.object(LetterDialog,"exec",rewrite):
+            ht.letter(ht.layers[0][3]["rect"],3)
+        self.assertFalse(ht.layers[0][3].get("reviewed"))
+        self.assertEqual(script.keys,[3, 2, 0])
+        ht.history.undo()
+        self.assertTrue(ht.layers[0][3]["reviewed"])
+        ht.show_page(1)
+        self.assertFalse(script.keys)
+        add("Segunda", [10,10,80,25])
+        self.assertEqual(script.rows.count(),1)
+        self.assertEqual(script.rows.item(0).checkState(),Qt.Unchecked)
+        ht.show_page(0)
+        picture = ht.canvas.image.copy()
+        project = self.root / "Guion.bht"
+        with patch.object(QFileDialog,"getSaveFileName",return_value=(str(project),"")):
+            self.assertTrue(ht.save())
+        ht.close_document()
+        self.assertTrue(ht.open_document(project))
+        self.assertEqual(script.keys,[3, 2, 0])
+        self.assertEqual(script.rows.item(0).checkState(),Qt.Checked)
+        self.assertEqual(ht.script_direction,"ltr")
+        output = self.root / "Guion.cbz"
+        self.assertTrue(export_comic(output,ht.book,ht.layers,lambda _:True))
+        with closing(Book(output)) as book:
+            self.assertEqual(page_image(book,0).convertToFormat(picture.format()),picture)
+        script.auto.click()
+        self.assertEqual(script.keys,[2,3,0])
+        ht.script_button.click()
+        self.assertFalse(ht.canvas.script_boxes)
+
     def test_cancel_safety_fonts_and_pdf(self):
         ht = self.ht
         pdf = self.root / "Prueba.pdf"

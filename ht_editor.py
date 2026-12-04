@@ -46,6 +46,7 @@ from PySide6.QtWidgets import (
 
 from books import Book
 from balloon_preview import BalloonPreview
+from ht_script import ScriptPanel, draw_numbers
 from ht_styles import StyleChange, StyleDialog
 from lettering import STYLE_NAMES, project_styles
 from lettering import composite, dialogue_fit, draw_layer, export_comic, page_image, read_project, write_project
@@ -122,6 +123,8 @@ class PageCanvas(QGraphicsView):
         self.setAccessibleName("Lienzo de tradumaquetación")
         self.viewport().setCursor(Qt.CrossCursor)
         self.mode, self.color, self.diameter = "mask", "#ffffff", 18
+        self.script_boxes = []
+        self.script_active = None
         self.start = None
         self.points = []
         self.zoom = 1.0
@@ -189,6 +192,7 @@ class PageCanvas(QGraphicsView):
                 self.edit_at.emit(start)
 
     def drawForeground(self, painter, area):
+        draw_numbers(painter, self.script_boxes, self.script_active)
         if self.start is None:
             return
         painter.save()
@@ -420,9 +424,11 @@ def action(text, fn, icon=None):
 
 
 class LetteringEditor(QWidget):
-    def __init__(self, settings, parent=None):
+    def __init__(self, settings, parent=None, *, manga_for=None):
         super().__init__(parent)
         self.settings = settings
+        self.manga_for = manga_for
+        self.script_direction = "ltr"
         self.book = self.base = self.project = None
         self.index = 0
         self.layers = {}
@@ -539,6 +545,9 @@ class LetteringEditor(QWidget):
         welcome.addLayout(intro, 1)
         body.addWidget(self.empty, 1)
         body.addWidget(self.canvas, 1)
+        self.script = ScriptPanel(self)
+        body.addWidget(self.script)
+        self.script.hide()
         self.canvas.region.connect(self.region)
         self.canvas.stroke.connect(
             lambda points: self.change(
@@ -563,6 +572,11 @@ class LetteringEditor(QWidget):
         self.page.setKeyboardTracking(False)
         self.page.valueChanged.connect(lambda v: self.show_page(v - 1))
         foot.addWidget(self.page)
+        self.script_button = QPushButton("Guion")
+        self.script_button.setToolTip("Mostrar el guion de traducción de la página")
+        self.script_button.setCheckable(True)
+        self.script_button.toggled.connect(self.refresh_script)
+        foot.addWidget(self.script_button)
         foot.addStretch()
         foot.addWidget(action("−", lambda: self.zoom(1 / 1.4)))
         foot.addWidget(action("Ajustar", lambda: self.zoom(0)))
@@ -675,7 +689,13 @@ class LetteringEditor(QWidget):
                 self.last_font = dialog.family.currentText()
                 self.last_size = dialog.size.value()
                 self.last_ink = dialog.color
-                self.change(dialog.draft(), position)
+                draft = dialog.draft()
+                if old is not None:
+                    if "script_rank" in old:
+                        draft["script_rank"] = old["script_rank"]
+                    if old.get("reviewed") and draft["text"] == old["text"]:
+                        draft["reviewed"] = True
+                self.change(draft, position)
         dialog.deleteLater()
 
     def change(self, new, position=None):
@@ -702,6 +722,17 @@ class LetteringEditor(QWidget):
             self.base, self.index = base, index
         self.set_page_control()
         self.canvas.display(composite(self.base, self.layers.get(index, [])), changed)
+        self.refresh_script()
+
+    def refresh_script(self):
+        opened = self.book is not None and self.script_button.isChecked()
+        self.script.setVisible(opened)
+        if opened:
+            self.script.refresh()
+        else:
+            self.canvas.script_boxes = []
+            self.canvas.script_active = None
+            self.canvas.viewport().update()
 
     def set_page_control(self):
         self.page.blockSignals(True)
@@ -724,9 +755,9 @@ class LetteringEditor(QWidget):
         project = target if target.suffix.lower() == ".bht" else None
         book = None
         try:
-            layers, index, styles = {}, 0, project_styles()
+            layers, index, styles, direction = {}, 0, project_styles(), None
             if project:
-                source, count, index, layers, styles = read_project(project, with_styles=True)
+                source, count, index, layers, styles, direction = read_project(project, with_script=True)
                 if not source.is_file():
                     found, _ = QFileDialog.getOpenFileName(
                         self, f"Localizar {source.name}", "", f"Archivo original (*{source.suffix})"
@@ -740,6 +771,8 @@ class LetteringEditor(QWidget):
             if project and book.count != count:
                 raise ValueError("El número de páginas no coincide con el proyecto.")
             base = page_image(book, index)
+            if direction is None:
+                direction = "rtl" if self.manga_for and self.manga_for(book.path) else "ltr"
         except Exception as exc:
             if book:
                 book.close()
@@ -749,6 +782,8 @@ class LetteringEditor(QWidget):
             self.book.close()
         self.history.clear()
         self.styles = styles
+        self.script_direction = direction
+        self.script.page = None
         self.book, self.index, self.project, self.base, self.layers = (
             book,
             index,
@@ -759,6 +794,7 @@ class LetteringEditor(QWidget):
         self.update_widgets()
         self.set_page_control()
         self.canvas.display(composite(base, layers.get(index, [])), True)
+        self.refresh_script()
         return True
 
     def save(self):
@@ -776,7 +812,7 @@ class LetteringEditor(QWidget):
                 return False
             path = Path(name)
         try:
-            write_project(path, self.book, self.index, self.layers, self.styles)
+            write_project(path, self.book, self.index, self.layers, self.styles, direction=self.script_direction)
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, "No se pudo guardar", str(exc))
             return False
@@ -840,6 +876,7 @@ class LetteringEditor(QWidget):
             self.canvas.scene().setSceneRect(QRectF())
             self.canvas.picture.setPixmap(QPixmap())
             self.canvas.image = None
+            self.refresh_script()
             self.update_widgets()
 
     def release(self):

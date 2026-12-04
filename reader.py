@@ -820,7 +820,11 @@ class Reader(QMainWindow):
     def ht(self):
         from ht_editor import LetteringEditor
 
-        return self.add_specialist(LetteringEditor(self.collection.settings), "HT")
+        def manga_for(path):
+            row = self.db.execute("SELECT manga FROM reading_modes WHERE path=?", (str(path),)).fetchone()
+            return bool(row and row[0])
+
+        return self.add_specialist(LetteringEditor(self.collection.settings, manga_for=manga_for), "HT")
 
     @cached_property
     def pe(self):
