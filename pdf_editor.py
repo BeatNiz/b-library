@@ -186,6 +186,7 @@ class PdfEditor(QWidget):
         menu.addSeparator()
         for label, fn in (
             ("Girar 90°", self.rotate),
+            ("Recortar o dividir páginas…", self.crop_or_split),
             ("Mover página…", self.move),
             ("Insertar páginas de otro PDF…", self.insert_pages),
             ("Insertar página en blanco", self.insert_blank),
@@ -669,6 +670,7 @@ class PdfEditor(QWidget):
             self.thumbs.setCurrentItem(item)
         menu = QMenu(self)
         for title, fn in (("Girar selección 90°", self.rotate), ("Mover selección…", self.move),
+                          ("Recortar o dividir páginas…", self.crop_or_split),
                           ("Exportar selección…", self.export_pages), ("Eliminar selección…", self.delete_page)):
             menu.addAction(title, fn)
         menu.exec(self.thumbs.viewport().mapToGlobal(point))
@@ -746,6 +748,16 @@ class PdfEditor(QWidget):
         self.rebuild_pages(index)
         self.update_header()
         return True
+
+    def crop_or_split(self):
+        if self.page is None or not self.allowed(3):
+            return
+        from pdf_crop import CropDialog, crop_pages
+        dialog = CropDialog(self.doc, self.selected_pages(), self.index, self)
+        if dialog.exec() == QDialog.Accepted:
+            pages, areas = dialog.targets, dialog.areas()
+            self.apply_edit(lambda: crop_pages(self.doc, pages, areas), pages[0])
+        dialog.deleteLater()
 
     def rotate(self):
         if self.page is None or not self.allowed(3):

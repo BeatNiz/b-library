@@ -157,6 +157,72 @@ class PdfEditorTests(unittest.TestCase):
         pe.insert_blank()
         self.assertFalse(pe.redo_action.isEnabled())
 
+    def test_crop_and_split_preview_order_history_and_round_trip(self):
+        from pdf_crop import CropDialog
+        pe = self.pe
+        self.assertTrue(pe.open_document(self.source))
+        original_size = pe.page.get_size()
+
+        def choose(dialog):
+            dialog.mode.setCurrentIndex(1)
+            dialog.scope.setCurrentIndex(4)
+            dialog.ranges.setText("1")
+            dialog.margins[0].setValue(10)
+            dialog.cut.setValue(40)
+            dialog.manga.setChecked(True)
+            self.assertEqual(dialog.images[0][0].text(), "1 · derecha")
+            self.assertFalse(dialog.images[0][1].pixmap().isNull())
+            return CropDialog.DialogCode.Accepted
+
+        with patch.object(CropDialog, "exec", choose):
+            pe.crop_or_split()
+        self.assertEqual(len(pe.doc), 3)
+        w, h = original_size
+        self.assertAlmostEqual(pe.page.get_width(), w * .9 * .6, places=2)
+        with closing(pe.doc[1]) as second:
+            self.assertAlmostEqual(second.get_width(), w * .9 * .4, places=2)
+        with closing(pe.doc[2]) as last:
+            self.assertTrue(find_on_page(last, "Segundo viaje"))
+        pe.undo_action.trigger()
+        self.assertEqual(pe.page.get_size(), original_size)
+        self.assertEqual(len(pe.doc), 2)
+        pe.redo_action.trigger()
+        dest = self.root / "dividido.pdf"
+        with patch.object(QFileDialog, "getSaveFileName", return_value=(str(dest), "")):
+            self.assertTrue(pe.save())
+        with closing(pdfium.PdfDocument(dest)) as saved, closing(saved[0]) as right:
+            self.assertAlmostEqual(right.get_width(), w * .54, places=2)
+            self.assertGreater(right.get_bbox()[0], 0)
+
+    def test_crop_matches_preview_for_rotated_offset_pages(self):
+        from pdf_crop import crop_pages
+        from pdf_document import render_page
+        from PySide6.QtGui import QColor
+        artist = QPdfWriter(str(self.source))
+        artist.setResolution(72)
+        painter = QPainter(artist)
+        for x, y, color in ((0, 0, "red"), (220, 0, "blue"), (0, 300, "yellow"), (220, 300, "green")):
+            painter.fillRect(x, y, 220, 300, QColor(color))
+        painter.end()
+        del artist
+        area = (.05, .15, .62, .82)
+        for rotation in (0, 90, 180, 270):
+            with self.subTest(rotation=rotation), closing(pdfium.PdfDocument(self.source)) as doc:
+                with closing(doc[0]) as page:
+                    page.set_cropbox(30, 280, 430, 790)
+                    page.set_rotation(rotation)
+                with closing(doc[0]) as page:
+                    before, _ = render_page(page, 1)
+                crop_pages(doc, [0], [area])
+                with closing(doc[0]) as page:
+                    after, _ = render_page(page, 1)
+                for x in (.2, .7):
+                    for y in (.15, .55, .9):
+                        bx = int(before.width() * (area[0] + x * (area[2]-area[0])))
+                        by = int(before.height() * (area[1] + y * (area[3]-area[1])))
+                        self.assertEqual(before.pixelColor(bx, by),
+                                         after.pixelColor(int(after.width()*x), int(after.height()*y)))
+
     def test_import_blank_and_export_page_ranges(self):
         pe = self.pe
         original = self.source.read_bytes()

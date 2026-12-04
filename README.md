@@ -145,3 +145,5 @@ Para ejecutar desde el código después de compilar:
 PDFium renderiza los PDF. Pillow procesa las imágenes. El soporte CBR usa rarfile y el descompresor UnRAR de RARLAB. [UnRAR para Windows](https://www.rarlab.com/rar_add.htm) · [Condiciones de RARLAB](https://www.rarlab.com/license.htm).
 
 En **PE → Páginas**, selecciona miniaturas con Ctrl o Mayús y arrastra para cambiar su posición. El menú contextual permite girar, mover, exportar y quitar la selección. **Documento → Deshacer/Rehacer** (Ctrl+Z y Ctrl+Y) conserva las últimas doce ediciones del PDF abierto, incluidas las anotaciones. Usa **Guardar copia…** para conservar el resultado.
+
+En **PE → Documento → Recortar o dividir páginas…**, ajusta los márgenes y la posición del corte en la vista previa. Elige la selección, todo el PDF, páginas pares o impares o un rango. **Mitad derecha primero (manga)** invierte el orden dentro de cada pareja. El recorte ajusta el área visible del PDF y conserva el contenido fuera de los márgenes. Toda la operación se puede deshacer con Ctrl+Z.
