@@ -16,9 +16,13 @@ class Rules(NamedTuple):
     state: int = -1
     favorite: bool = False
 
+    series_title: str = ""
+    authors: str = ""
+    publisher: str = ""
+
     def description(self):
         return " · ".join(filter(None, (
-            self.query, self.work_type, self.format.lstrip(".").upper(),
+            self.series_title, self.authors, self.publisher, self.query, self.work_type, self.format.lstrip(".").upper(),
             STATES[self.state] if self.state >= 0 else "", "Favoritos" if self.favorite else "",
         ))) or "Todos los títulos"
 
@@ -36,6 +40,12 @@ class SmartCollectionDialog(QDialog):
         layout.addRow(help_text)
         self.query = QLineEdit(rules.query)
         layout.addRow("Buscar en el título", self.query)
+        self.series = QLineEdit(rules.series_title)
+        self.authors = QLineEdit(rules.authors)
+        self.publisher = QLineEdit(rules.publisher)
+        layout.addRow("Serie", self.series)
+        layout.addRow("Autoría", self.authors)
+        layout.addRow("Editorial", self.publisher)
         self.kind = QComboBox()
         self.kind.addItems(["Cualquiera", *WORK_TYPES[1:]])
         self.kind.setCurrentIndex(WORK_TYPES.index(rules.work_type))
@@ -76,4 +86,5 @@ class SmartCollectionDialog(QDialog):
     def rules(self):
         return Rules(self.query.text().strip(), WORK_TYPES[self.kind.currentIndex()],
                      self.format.currentData(), self.state.currentIndex() - 1,
-                     self.favorite.isChecked())
+                     self.favorite.isChecked(), self.series.text().strip(),
+                     self.authors.text().strip(), self.publisher.text().strip())

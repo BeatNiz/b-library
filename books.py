@@ -132,12 +132,12 @@ class Book:
 
     def thumbnail(self, index):
         # The sidebar retains its visible photos separately from full-size pages.
-        return self._render(index, 94, 102, False, 1)
+        return self._render(index, 94, 102, False, 1, jpeg_preview=True)
 
     def cover(self):
         if self.ebook and self.source.cover_image is not None:
             return self.source.cover_image
-        return self._render(0, 300, 370, False, 1, jpeg_preview=True)
+        return self._render(0, 240, 300, False, 1, jpeg_preview=True)
 
     def editing_page(self, index):
         # A fixed working resolution keeps lettering independent of window size and zoom.

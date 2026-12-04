@@ -202,6 +202,90 @@ class LibraryTests(unittest.TestCase):
         backup.write_text(json.dumps(legacy), "utf8")
         self.assertEqual(read_backup(backup)["smart_collections"], [])
 
+    def test_embedded_cards_and_smart_filters(self):
+        w = self.window
+        comic = self.root / "uno.cbz"
+        with zipfile.ZipFile(comic, "w") as z:
+            z.writestr("ComicInfo.xml", "<ComicInfo><Title>Original</Title><Series>Órbita</Series>"
+                       "<Writer>María Sol</Writer><Publisher>Norte</Publisher><Year>2021</Year></ComicInfo>")
+        epub = self.root / "dos.epub"
+        with zipfile.ZipFile(epub, "w") as z:
+            z.writestr("META-INF/container.xml", '<container><rootfile full-path="book.opf"/></container>')
+            z.writestr("book.opf", '<package><metadata><title>Libro</title><creator>Ana</creator>'
+                       '<meta name="calibre:series" content="Sur"/></metadata></package>')
+        fb2 = self.root / "tres.fb2"
+        fb2.write_text('<FictionBook><description><title-info><book-title>Viaje</book-title>'
+                       '<author><first-name>Juan</first-name><last-name>Mar</last-name></author>'
+                       '</title-info><publish-info><publisher>Sur</publisher></publish-info>'
+                       '</description><body/></FictionBook>', encoding="utf8")
+        w.catalog.scan_folders([self.root], "Libros")
+        fields, state, page = w.catalog.bibliography(comic)
+        self.assertEqual(fields["publication_date"], "2021")
+        self.assertEqual(w.catalog.bibliography(epub)[0]["series_title"], "Sur")
+        self.assertEqual(w.catalog.bibliography(fb2)[0]["authors"], "Juan Mar")
+        fields.update(title="Mi título", publication_date="")
+        w.catalog.save_bibliography(comic, fields, state, page)
+        w.catalog.add([comic])
+        self.assertEqual(w.catalog.bibliography(comic)[0], fields)
+        with w.db:
+            w.db.execute("INSERT INTO smart_collections VALUES(?,?,?,?,?,?,?,?,?)",
+                         ("Elegidos", "", "", "", -1, 0, "orbita", "maria", "nor"))
+        panel = w.collection
+        panel.open_smart("Elegidos")
+        self.assertEqual(panel.model.rowCount(), 1)
+        self.assertEqual(panel.model.item(0).text(), "Mi título")
+
+    def test_review_metadata_only_applies_selected_fields_on_save(self):
+        from PySide6.QtWidgets import QTableWidget
+
+        path = self.root / "serie.cbz"
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("ComicInfo.xml", "<ComicInfo><Title>Original</Title><Writer>Sol</Writer></ComicInfo>")
+        catalog = self.window.catalog
+        catalog.add([path])
+        fields, state, page = catalog.bibliography(path)
+        fields.update(title="Personal", authors="")
+        catalog.save_bibliography(path, fields, state, page)
+        editor = BibliographyDialog(catalog, path)
+        editor.inputs["title"].setText("En edición")
+
+        def compare(dialog):
+            table = dialog.findChild(QTableWidget)
+            rows = {table.item(i, 2).text(): i for i in range(table.rowCount())}
+            self.assertEqual(table.item(rows["Original"], 1).text(), "En edición")
+            self.assertEqual(table.item(rows["Original"], 0).checkState(), Qt.Unchecked)
+            self.assertEqual(table.item(rows["Sol"], 0).checkState(), Qt.Checked)
+            return QDialog.Accepted
+
+        with patch.object(QDialog, "exec", compare):
+            editor.review_metadata()
+        self.assertEqual(editor.form_fields()["title"], "En edición")
+        self.assertEqual(editor.form_fields()["authors"], "Sol")
+        self.assertEqual(catalog.bibliography(path)[0], fields)
+        editor.accept()
+        self.assertEqual(catalog.bibliography(path)[0]["authors"], "Sol")
+
+    def test_partial_legacy_card_and_v5_saved_filter_migrate(self):
+        w = self.window
+        comic = self.root / "antiguo.cbz"
+        with zipfile.ZipFile(comic, "w") as z:
+            z.writestr("ComicInfo.xml", "<ComicInfo><Title>Original</Title><Writer>Sol</Writer></ComicInfo>")
+        with w.db:
+            w.db.execute("INSERT INTO library_files(path,shelf,title) VALUES(?,?,?)",
+                         (str(comic), "", "Mi edición"))
+        w.catalog.add([comic])
+        record = w.catalog.bibliography(comic)[0]
+        self.assertEqual((record["title"], record["authors"]), ("Mi edición", "Sol"))
+        path = self.root / "anterior.blibrary"
+        export_library(w.db, path)
+        data = json.loads(path.read_text("utf8"))
+        data.update(version=5)
+        data["tables"]["smart_collections"] = [["Pendientes", "", "", "", 0, 0]]
+        path.write_text(json.dumps(data), "utf8")
+        restore_library(w.db, read_backup(path), {})
+        w.collection.open_smart("Pendientes")
+        self.assertEqual(w.collection.model.item(0).text(), "Mi edición")
+
     def test_folder_expansion_survives_reload_and_restart(self):
         panel = self.window.collection
         catalog = panel.catalog

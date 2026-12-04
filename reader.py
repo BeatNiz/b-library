@@ -129,6 +129,16 @@ def clear_layout(layout):
             item.widget().deleteLater()
 
 
+def keep_preview(cache, key, index, icon, placeholder):
+    index.model().setData(index, icon, Qt.DecorationRole)
+    cache[key] = index
+    if len(cache) > 96:
+        old = cache.pop(next(iter(cache)))
+        if old.isValid():
+            old.model().setData(old, placeholder, Qt.DecorationRole)
+            old.model().setData(old, False, Qt.UserRole + 1)
+
+
 class Hero(QFrame):
     resumed = Signal(str)
 
@@ -282,6 +292,7 @@ class Scenes(QFrame):
         super().__init__()
         self.library = library
         self.previews = previews
+        self.scene_images = {}
         self.visible_scenes = {}
         self.rows = []
         self.setObjectName("panel")
@@ -366,7 +377,7 @@ class Scenes(QFrame):
         if index is not None and index.isValid():
             index.model().setData(index, True, Qt.UserRole + 1)
             if not icon.isNull():
-                index.model().setData(index, icon, Qt.DecorationRole)
+                keep_preview(self.scene_images, key, index, icon, glyph("scenes"))
 
     def set_managing(self, active):
         self.edit.setVisible(active)
@@ -464,6 +475,7 @@ class Reader(QMainWindow):
         self.tour = None
         self.index = 0
         self.zoom = 1.0
+        self.seen_images = {}
         self.visible_seen_covers = {}
         self.draw_timer = QTimer(self, singleShot=True)
         self.draw_timer.timeout.connect(self.draw)
@@ -918,7 +930,7 @@ class Reader(QMainWindow):
         if index is not None and index.isValid():
             index.model().setData(index, True, Qt.UserRole + 1)
             if not icon.isNull():
-                index.model().setData(index, icon, Qt.DecorationRole)
+                keep_preview(self.seen_images, path, index, icon, QIcon())
 
     def update_seen_actions(self):
         count = len(self.seen.selectedItems())

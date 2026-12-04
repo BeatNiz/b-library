@@ -523,6 +523,7 @@ class Collection(QWidget):
             if old_settings.contains(self.view_key):
                 self.settings.setValue(self.view_key, old_settings.value(self.view_key))
         self.cover_loader = cover_loader
+        self.resident_covers = {}
         self.visible_covers = {}
         layout = QVBoxLayout(self)
         self.recommendation = None
@@ -815,7 +816,7 @@ class Collection(QWidget):
     def load_smart_picker(self):
         self.smart_rules = {
             name: Rules(*values) for name, *values in self.catalog.db.execute(
-                "SELECT name,query,work_type,format,state,favorite FROM smart_collections ORDER BY name COLLATE NOCASE"
+                "SELECT name,query,work_type,format,state,favorite,series_title,authors,publisher FROM smart_collections ORDER BY name COLLATE NOCASE"
             )
         }
         if self.group or self.smart_name not in self.smart_rules:
@@ -862,11 +863,11 @@ class Collection(QWidget):
             with self.catalog.db:
                 if existing:
                     self.catalog.db.execute(
-                        "UPDATE smart_collections SET name=?,query=?,work_type=?,format=?,state=?,favorite=? WHERE name=?",
+                        "UPDATE smart_collections SET name=?,query=?,work_type=?,format=?,state=?,favorite=?,series_title=?,authors=?,publisher=? WHERE name=?",
                         (name, *dialog.rules(), existing),
                     )
                 else:
-                    self.catalog.db.execute("INSERT INTO smart_collections VALUES(?,?,?,?,?,?)", (name, *dialog.rules()))
+                    self.catalog.db.execute("INSERT INTO smart_collections VALUES(?,?,?,?,?,?,?,?,?)", (name, *dialog.rules()))
         except sqlite3.Error as exc:
             QMessageBox.warning(self, "Colección inteligente", str(exc))
             return
@@ -1007,6 +1008,7 @@ class Collection(QWidget):
         self.reload_files()
 
     def reload_files(self):
+        self.resident_covers.clear()
         self.model.removeRows(0, self.model.rowCount())
         self.details_loaded = self.view.currentIndex() == 1
         extra_sql = "".join(f",f.{key}" for key in EXTRA_FIELDS) if self.details_loaded else ""
@@ -1017,13 +1019,16 @@ class Collection(QWidget):
         only_fav = (self.favorites and not self.group) or self.only_favorites.isChecked()
         rules = self.smart_rules.get(self.smart_name, Rules())
         smart_terms = search_terms(rules.query)
+        bib_filters = {key: getattr(rules, key) for key in ("series_title", "authors", "publisher")
+                       if getattr(rules, key)}
+        conditions = "".join(f" AND matches_field(f.{key},?)" for key in bib_filters)
         records = self.catalog.db.execute(
             f"SELECT f.path,f.favorite,f.read_state,f.volume_order,r.page,f.title,f.completed_at{extra_sql} FROM library_files f "
             "LEFT JOIN recent r ON f.path=r.path WHERE (?='' OR f.shelf=? OR (? AND instr(f.shelf, ? || '/')=1)) "
             "AND (?=-1 OR f.read_state=?) AND (?=0 OR f.favorite=1) "
-            "AND (?='' OR f.work_type=?) AND (?=-1 OR f.read_state=?)",
+            "AND (?='' OR f.work_type=?) AND (?=-1 OR f.read_state=?)" + conditions,
             (self.group, self.group, self.favorites, self.group, state, state, only_fav or rules.favorite,
-             rules.work_type, rules.work_type, rules.state, rules.state),
+             rules.work_type, rules.work_type, rules.state, rules.state, *bib_filters.values()),
         )
         series = self.group in self.catalog.series()
         rows = [
@@ -1214,6 +1219,14 @@ class Collection(QWidget):
         if not icon.isNull():
             item.setIcon(icon)
             item.setData(True, COVER_READY)
+            self.resident_covers[path] = index
+            if len(self.resident_covers) > 96:
+                old = next(iter(self.resident_covers))
+                previous = self.resident_covers.pop(old)
+                if previous.isValid():
+                    old_item = self.model.item(previous.row())
+                    old_item.setIcon(glyph("book"))
+                    old_item.setData(False, COVER_READY)
         elif missing:
             item.setData(True, MISSING)
             item.setToolTip(f"{path}\\nClic derecho → Localizar archivo…")

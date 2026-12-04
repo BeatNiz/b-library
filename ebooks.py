@@ -144,7 +144,7 @@ class Ebook:
                 try:
                     with Image.open(BytesIO(read(cover_name, MAX_IMAGE))) as cover:
                         if cover.width * cover.height <= 80_000_000:
-                            cover.thumbnail((300, 370))
+                            cover.thumbnail((240, 300))
                             self.cover_image = cover.convert("RGB")
                 except OSError:
                     pass

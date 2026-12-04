@@ -26,7 +26,7 @@ def render_cover(path, page=None):
                 raise ValueError("Página fuera de rango.")
             image = ImageOps.fit(book.render(page, 240, 300, False, 1), (144, 96), centering=(.5, .35))
         with BytesIO() as stream:
-            image.convert("RGB").save(stream, "JPEG", quality=85)
+            image.convert("RGB").save(stream, "JPEG", quality=82)
             return stream.getvalue()
 
 
@@ -37,7 +37,7 @@ def cached_cover(cache, path, page=None):
     if cache is not None:
         try:
             row = cache.execute(
-                "SELECT image FROM covers WHERE path=? AND size=? AND mtime=? AND version=1", key
+                "SELECT image FROM covers WHERE path=? AND size=? AND mtime=? AND version=2", key
             ).fetchone()
             if row:
                 with cache:
@@ -49,7 +49,7 @@ def cached_cover(cache, path, page=None):
     if cache is not None and cover_key(path) == fingerprint:
         try:
             with cache:
-                cache.execute("INSERT OR REPLACE INTO covers VALUES(?,?,?,1,unixepoch(),?)", (*key, image))
+                cache.execute("INSERT OR REPLACE INTO covers VALUES(?,?,?,2,unixepoch(),?)", (*key, image))
                 cache.execute(
                     "DELETE FROM covers WHERE path IN "
                     "(SELECT path FROM covers ORDER BY used DESC, rowid DESC LIMIT -1 OFFSET 1600)"

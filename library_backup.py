@@ -15,7 +15,7 @@ COLUMNS = {
     + ",completed_at",
     "recent": "path,page,used",
     "reading_modes": "path,manga,spread",
-    "smart_collections": "name,query,work_type,format,state,favorite",
+    "smart_collections": "name,query,work_type,format,state,favorite,series_title,authors,publisher",
     "bookmarks": "path,page,name,tags",
 }
 
@@ -40,7 +40,7 @@ def export_library(db, destination):
     try:
         with tmp:
             json.dump(
-                {"format": "B-Library", "version": 5, "tables": tables}, tmp, ensure_ascii=False
+                {"format": "B-Library", "version": 6, "tables": tables}, tmp, ensure_ascii=False
             )
         os.replace(tmp.name, destination)
     finally:
@@ -53,7 +53,7 @@ def read_backup(source):
     if (
         not isinstance(data, dict)
         or data.get("format") != "B-Library"
-        or data.get("version") not in (1, 2, 3, 4, 5)
+        or data.get("version") not in (1, 2, 3, 4, 5, 6)
     ):
         raise ValueError("Selecciona una copia de B-Library compatible.")
     tables = data.get("tables")
@@ -66,6 +66,8 @@ def read_backup(source):
         if not isinstance(tables[table], list):
             raise ValueError("La copia contiene una tabla inválida.")
         for row in tables[table]:
+            if table == "smart_collections" and data["version"] <= 5 and isinstance(row, list) and len(row) == 6:
+                row.extend(["", "", ""])
             if table == "shelves" and data["version"] < 3:
                 if not isinstance(row, list) or len(row) != 2:
                     raise ValueError("La copia contiene una carpeta inválida.")
@@ -81,8 +83,8 @@ def read_backup(source):
             if not isinstance(row, list) or len(row) != len(columns):
                 raise ValueError("La copia contiene una fila inválida.")
             if table == "smart_collections":
-                name, query, kind, fmt, state, favorite = row
-                if (any(not isinstance(v, str) or "\0" in v for v in row[:4])
+                name, query, kind, fmt, state, favorite, *criteria = row
+                if (any(not isinstance(v, str) or "\0" in v for v in row[:4] + criteria)
                     or not name.strip() or kind not in WORK_TYPES
                     or (fmt and fmt not in CATALOG_FORMATS)
                     or type(state) is not int or state not in range(-1, len(STATES))
@@ -175,3 +177,4 @@ def restore_library(db, tables, locations):
                 rows = ((str(locations.get(Path(path), path)), *rest) for path, *rest in rows)
             placeholders = ",".join("?" for _ in cols.split(","))
             db.executemany(f"INSERT INTO {table}({cols}) VALUES({placeholders})", rows)
+        db.execute("UPDATE library_files SET metadata_checked=1")

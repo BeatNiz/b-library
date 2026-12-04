@@ -140,7 +140,15 @@ class Catalog:
                 "work_type TEXT NOT NULL, format TEXT NOT NULL, state INTEGER NOT NULL, "
                 "favorite INTEGER NOT NULL)"
             )
+            db.create_function("matches_field", 2, lambda field, query: matches_title(field, search_terms(query)),
+                               deterministic=True)
+            rule_columns = {row[1] for row in db.execute("PRAGMA table_info(smart_collections)")}
+            for field in ("series_title", "authors", "publisher"):
+                if field not in rule_columns:
+                    db.execute(f"ALTER TABLE smart_collections ADD COLUMN {field} TEXT NOT NULL DEFAULT ''")
             columns = {row[1] for row in db.execute("PRAGMA table_info(library_files)")}
+            if "metadata_checked" not in columns:
+                db.execute("ALTER TABLE library_files ADD COLUMN metadata_checked INTEGER NOT NULL DEFAULT 0")
             if "favorite" not in columns:
                 db.execute(
                     "ALTER TABLE library_files ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0"
@@ -246,16 +254,30 @@ class Catalog:
             self.db.execute("INSERT INTO shelves(name) VALUES(?)", (shelf,))
         return shelf
 
+    def _import_file(self, path, shelf):
+        added = self.db.execute(
+            "INSERT OR IGNORE INTO library_files(path,shelf) VALUES(?,?)", (str(path), shelf)
+        ).rowcount
+        pending = self.db.execute(
+            "UPDATE library_files SET metadata_checked=1 WHERE path=? AND metadata_checked=0",
+            (str(path),),
+        ).rowcount
+        if pending:
+            from embedded_metadata import read_fields
+            fields = read_fields(path)
+            if fields:
+                updates = ", ".join(f"{key}=CASE WHEN {key}='' THEN ? ELSE {key} END" for key in fields)
+                self.db.execute(f"UPDATE library_files SET {updates} WHERE path=?",
+                                (*fields.values(), str(path)))
+        return added
+
     def add(self, paths, shelf=""):
         with self.db:
             for path in paths:
                 path = Path(path).resolve()
                 if path.suffix.lower() not in CATALOG_FORMATS or not path.is_file():
                     raise ValueError(f"Archivo incompatible o ausente: {path}")
-                self.db.execute(
-                    "INSERT OR IGNORE INTO library_files(path,shelf) VALUES(?,?)",
-                    (str(path), shelf),
-                )
+                self._import_file(path, shelf)
 
     def folder_sources(self, shelf):
         rows = self.db.execute("SELECT path FROM shelf_sources WHERE shelf=?", (shelf,)).fetchall()
@@ -322,10 +344,7 @@ class Catalog:
                     for name in files:
                         path = directory / name
                         if path.suffix.lower() in CATALOG_FORMATS and path.is_file() and not path.is_symlink():
-                            added += self.db.execute(
-                                "INSERT OR IGNORE INTO library_files(path,shelf) VALUES(?,?)",
-                                (str(path), group),
-                            ).rowcount
+                            added += self._import_file(path, group)
         return added
 
     def assign(self, paths, shelf):
@@ -376,7 +395,7 @@ class Catalog:
             _, old_state, old_page = self.bibliography(path)
             assignments = ", ".join(f"{key}=?" for key in BIB_FIELDS)
             self.db.execute(
-                f"UPDATE library_files SET {assignments}, read_state=? WHERE path=?",
+                f"UPDATE library_files SET {assignments}, metadata_checked=1, read_state=? WHERE path=?",
                 (*(fields[key] for key in BIB_FIELDS), state, str(path)),
             )
             if page and page != old_page:

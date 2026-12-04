@@ -50,7 +50,11 @@ Selecciona una carpeta virtual (o la raíz para toda la colección) y pulsa **Im
 
 En **Mi colección** y **Favoritos**, escribe parte del título y combina el buscador con el formato y el estado. La búsqueda ignora tildes, mayúsculas y ceros iniciales: `Crossed 2` encuentra `Crossed 002`. En Mi colección puedes limitar los resultados a una carpeta o activar la estrella del filtro.
 
-En **Mi colección → Colecciones inteligentes**, abre **⋯ → Nueva colección inteligente…** y asigna un nombre a tus filtros. Por ejemplo, para «Manga pendiente» elige **Manga** como tipo de obra y **Sin empezar** como estado. El tipo de obra se toma de la ficha bibliográfica. Puedes combinarlo con palabras del título, formato y favoritos. La colección consulta todas las carpetas y refleja los cambios de la biblioteca. Elígela en el selector para abrirla o usa **⋯** para editarla o eliminarla. Las copias de seguridad de la biblioteca incluyen estas colecciones.
+Al importar archivos o recargar una carpeta, B-Library completa la ficha con los datos de ComicInfo.xml (CBR, CBZ, CBT y CB7), del paquete EPUB o de la descripción FB2. Para títulos de una biblioteca anterior, vuelve a importar los archivos o recarga su carpeta. Se conservan los campos con contenido. Tras la primera lectura de metadatos, las ediciones manuales, incluidos los campos vaciados, se mantienen en importaciones posteriores.
+
+Desde la **Ficha bibliográfica**, **Comparar con el archivo…** permite revisar diferencias y elegir campos. Los campos vacíos aparecen seleccionados. Pulsa **Incorporar selección** para revisar el resultado y **Guardar** para aplicarlo.
+
+En **Mi colección → Colecciones inteligentes**, abre **⋯ → Nueva colección inteligente…** y asigna un nombre a tus filtros. Por ejemplo, para «Manga pendiente» elige **Manga** como tipo de obra y **Sin empezar** como estado. El tipo de obra se toma de la ficha bibliográfica. Puedes combinarlo con palabras del título, serie, autoría, editorial, formato y favoritos. La colección consulta todas las carpetas y refleja los cambios de la biblioteca. Elígela en el selector para abrirla o usa **⋯** para editarla o eliminarla. Las copias de seguridad de la biblioteca incluyen estas colecciones.
 
 Haz clic derecho en una carpeta virtual y activa **Tratar como serie**. Los títulos de esa carpeta se ordenan por número de tomo. **Ordenar tomos…** permite arrastrar números especiales a su posición. Al llegar a la última página o al último pliego aparece **Leer el siguiente** si queda otro tomo en la serie.
 
