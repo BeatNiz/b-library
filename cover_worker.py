@@ -14,18 +14,26 @@ def cover_key(path):
     return str(path), info.st_size, info.st_mtime_ns
 
 
-def render_cover(path):
+def render_cover(path, page=None):
     from books import Book
 
     with closing(Book(path)) as book:
-        image = book.cover()
+        if page is None:
+            image = book.cover()
+        else:
+            from PIL import ImageOps
+            if not 0 <= page < book.count:
+                raise ValueError("Página fuera de rango.")
+            image = ImageOps.fit(book.render(page, 240, 300, False, 1), (144, 96), centering=(.5, .35))
         with BytesIO() as stream:
             image.convert("RGB").save(stream, "JPEG", quality=85)
             return stream.getvalue()
 
 
-def cached_cover(cache, path):
-    key = cover_key(path)
+def cached_cover(cache, path, page=None):
+    fingerprint = cover_key(path)
+    # NUL cannot appear in a filename, keeping page previews distinct from covers.
+    key = fingerprint if page is None else (f"{path}\0{page}", *fingerprint[1:])
     if cache is not None:
         try:
             row = cache.execute(
@@ -37,8 +45,8 @@ def cached_cover(cache, path):
                 return row[0]
         except sqlite3.Error:
             pass
-    image = render_cover(path)
-    if cache is not None and cover_key(path) == key:
+    image = render_cover(path, page)
+    if cache is not None and cover_key(path) == fingerprint:
         try:
             with cache:
                 cache.execute("INSERT OR REPLACE INTO covers VALUES(?,?,?,1,unixepoch(),?)", (*key, image))
@@ -85,8 +93,10 @@ def run(cache_path):
     try:
         for line in source:
             try:
-                path = Path(json.loads(line))
-                result = ["ok", b64encode(cached_cover(cache, path)).decode("ascii")]
+                request = json.loads(line)
+                path, page = request if isinstance(request, list) else (request, None)
+                data = cached_cover(cache, Path(path), page)
+                result = ["ok", b64encode(data).decode("ascii")]
             except (FileNotFoundError, NotADirectoryError):
                 result = ["missing", ""]
             except Exception:

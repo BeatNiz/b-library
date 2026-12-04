@@ -278,9 +278,11 @@ class Scenes(QFrame):
     edit_requested = Signal(str, int)
     delete_requested = Signal(list)
 
-    def __init__(self, library):
+    def __init__(self, library, previews=None):
         super().__init__()
         self.library = library
+        self.previews = previews
+        self.visible_scenes = {}
         self.rows = []
         self.setObjectName("panel")
         layout = QVBoxLayout(self)
@@ -318,6 +320,13 @@ class Scenes(QFrame):
             self.list.columnCount() - 1, QHeaderView.ResizeToContents
         )
         layout.addWidget(self.list)
+        if previews is not None:
+            self.list.setIconSize(QSize(72, 48))
+            self.list.setUniformRowHeights(True)
+            self.preview_timer = QTimer(self, singleShot=True, interval=45)
+            self.preview_timer.timeout.connect(self.load_previews)
+            self.list.verticalScrollBar().valueChanged.connect(lambda: self.preview_timer.start())
+            self.list.viewport().installEventFilter(self)
         self.query.textChanged.connect(self.filter)
         self.tag.currentIndexChanged.connect(self.filter)
         self.list.itemClicked.connect(self.activate)
@@ -327,6 +336,37 @@ class Scenes(QFrame):
             self.manage.toggled.connect(self.set_managing)
             self.list.itemSelectionChanged.connect(self.update_actions)
             self.set_managing(False)
+
+    def eventFilter(self, obj, event):
+        if self.previews and obj is self.list.viewport():
+            if event.type() in (QEvent.Show, QEvent.Resize):
+                self.preview_timer.start()
+            elif event.type() == QEvent.Hide:
+                self.preview_timer.stop()
+                self.visible_scenes.clear()
+                self.previews.cancel(self)
+        return super().eventFilter(obj, event)
+
+    def load_previews(self):
+        self.visible_scenes.clear()
+        if not self.list.isVisible():
+            self.previews.cancel(self)
+            return
+        area = self.list.viewport().rect()
+        item = self.list.itemAt(2, 2) or self.list.topLevelItem(0)
+        while item and self.list.visualItemRect(item).intersects(area):
+            if not item.data(0, Qt.UserRole + 1):
+                key = tuple(item.data(0, Qt.UserRole))
+                self.visible_scenes[key] = QPersistentModelIndex(self.list.indexFromItem(item))
+            item = self.list.itemBelow(item)
+        self.previews.request(self, self.visible_scenes, self.preview_loaded)
+
+    def preview_loaded(self, key, icon, missing):
+        index = self.visible_scenes.get(key)
+        if index is not None and index.isValid():
+            index.model().setData(index, True, Qt.UserRole + 1)
+            if not icon.isNull():
+                index.model().setData(index, icon, Qt.DecorationRole)
 
     def set_managing(self, active):
         self.edit.setVisible(active)
@@ -400,10 +440,14 @@ class Scenes(QFrame):
                 else [title + (" · " + group_text if group_text else ""), str(page + 1)]
             )
             item = QTreeWidgetItem(self.list, values)
+            if self.previews:
+                item.setIcon(0, glyph("scenes"))
             item.setData(0, Qt.UserRole, (path, page))
             item.setToolTip(0, title + (" · " + group_text if group_text else ""))
             if self.library:
                 item.setToolTip(1, path)
+        if self.previews and self.list.isVisible():
+            self.preview_timer.start()
         count = self.list.topLevelItemCount()
         self.status.setText(
             f"{count} escenas" if count else "Sin coincidencias" if active else "Sin marcadores"
@@ -550,7 +594,7 @@ class Reader(QMainWindow):
         home = QVBoxLayout(self.library)
         split = QSplitter(Qt.Vertical)
         home.addWidget(split)
-        self.search = Scenes(True)
+        self.search = Scenes(True, self.cover_loader)
         split.addWidget(self.search)
         self.search.chosen.connect(self.open_book)
         self.search.edit_requested.connect(self.edit_scene)
@@ -649,7 +693,7 @@ class Reader(QMainWindow):
         self.side.setFixedWidth(226)
         self.mark_actions = QVBoxLayout()
         panel.addLayout(self.mark_actions)
-        self.marks = Scenes(False)
+        self.marks = Scenes(False, self.cover_loader)
         panel.addWidget(self.marks, 1)
         self.marks.chosen.connect(lambda path, page: self.go(page, True))
         panel.addWidget(button("Editar marcador…", self.edit_mark, symbol="edit"))

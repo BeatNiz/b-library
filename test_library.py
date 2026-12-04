@@ -194,7 +194,35 @@ class LibraryTests(unittest.TestCase):
                 stream.write(b"revision")
             with patch("cover_worker.render_cover", return_value=b"new") as render:
                 self.assertEqual(cached_cover(db, book), b"new")
-            render.assert_called_once_with(book)
+            render.assert_called_once_with(book, None)
+
+    def test_scene_preview_uses_bookmarked_page_and_opens_it(self):
+        w = self.window
+        path = self.root / "Escenas.cbz"
+        with zipfile.ZipFile(path, "w") as archive:
+            for i, color in enumerate(("red", "blue")):
+                image = io.BytesIO()
+                Image.new("RGB", (100, 180), color).save(image, "PNG")
+                archive.writestr(f"{i}.png", image.getvalue())
+        w.catalog.add([path])
+        with w.db:
+            w.db.execute("INSERT INTO bookmarks VALUES(?,1,'Azul','color')", (str(path),))
+        w.home()
+        w.show()
+        w.tabs.setCurrentWidget(w.library)
+        w.search.query.setText("Azul")
+        item = w.search.list.topLevelItem(0)
+        for _ in range(160):
+            if item.data(0, Qt.UserRole + 1):
+                break
+            QTest.qWait(50)
+        self.assertTrue(item.data(0, Qt.UserRole + 1))
+        image = item.icon(0).pixmap(72, 48).toImage()
+        self.assertGreater(image.pixelColor(image.width() // 2, image.height() // 2).blue(), 240)
+        QTest.mouseClick(w.search.list.viewport(), Qt.LeftButton,
+                         pos=w.search.list.visualItemRect(item).center())
+        self.assertEqual(w.path, str(path))
+        self.assertEqual(w.index, 1)
 
     def test_open_folder_starts_at_first_title_in_every_view(self):
         w = self.window
