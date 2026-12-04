@@ -114,6 +114,8 @@ COVER_READY = Qt.UserRole + 3
 LAST_PAGE = Qt.UserRole + 4
 FAVORITE = Qt.UserRole + 5
 MISSING = Qt.UserRole + 6
+FORMAT_LABEL = Qt.UserRole + 7
+STATE_LABEL = Qt.UserRole + 8
 
 
 class CoverView(QListView):
@@ -171,7 +173,7 @@ class CoverDelegate(QStyledItemDelegate):
 
     @staticmethod
     def is_read(index):
-        return index.siblingAtColumn(3).data() == STATES[2]
+        return index.data(STATE_LABEL) == STATES[2]
 
     def eventFilter(self, obj, event):
         kind = event.type()
@@ -387,7 +389,7 @@ class CoverDelegate(QStyledItemDelegate):
                     fm.elidedText(part, Qt.ElideRight, rect.width()),
                 )
         layout.endLayout()
-        meta = index.siblingAtColumn(1).data()
+        meta = index.data(FORMAT_LABEL)
         page = index.data(LAST_PAGE)
         if page is not None:
             meta += f"  ·  Pág. {page + 1}"
@@ -403,7 +405,7 @@ class CoverDelegate(QStyledItemDelegate):
             Qt.AlignLeft | Qt.AlignVCenter,
             painter.fontMetrics().elidedText(meta, Qt.ElideRight, meta_rect.width()),
         )
-        state = "Archivo ausente" if index.data(MISSING) else index.siblingAtColumn(3).data()
+        state = "Archivo ausente" if index.data(MISSING) else index.data(STATE_LABEL)
         painter.setPen(QColor("#c4cbd4"))
         painter.drawText(
             meta_rect.translated(0, text_height), Qt.AlignLeft | Qt.AlignVCenter, state
@@ -701,8 +703,8 @@ class Collection(QWidget):
         if not favorites:
             self.tree.itemExpanded.connect(lambda item: self.save_expansion(item, True))
             self.tree.itemCollapsed.connect(lambda item: self.save_expansion(item, False))
-        self.reload()
-        self.set_view()
+        if not favorites:
+            self.reload()
 
     def menu(self, parent):
         menu = QMenu(parent)
@@ -886,6 +888,7 @@ class Collection(QWidget):
         rows.sort(key=lambda r: volume_key((r[0], r[3] if series else None), r[5]))
         icon = glyph("book")
         archive_icon = glyph("archive")
+        gallery = []
         for filename, favorite, read_state, _, page, title, completed_at, *metadata in rows:
             path = Path(filename)
             archive = path.suffix.lower() in ARCHIVE_FORMATS
@@ -896,6 +899,11 @@ class Collection(QWidget):
             name.setData(bool(favorite), FAVORITE)
             name.setToolTip(str(path))
             name.setData(page, LAST_PAGE)
+            name.setData(STATES[read_state], STATE_LABEL)
+            name.setData(path.suffix[1:].upper(), FORMAT_LABEL)
+            if not self.details_loaded:
+                gallery.append(name)
+                continue
             items = [
                 name,
                 QStandardItem(path.suffix[1:].upper()),
@@ -915,6 +923,8 @@ class Collection(QWidget):
                     )
                 )
             self.model.appendRow(items)
+        if gallery:
+            self.model.invisibleRootItem().appendRows(gallery)
         self.heading.setText(
             self.group.rpartition("/")[2]
             or ("Favoritos" if self.favorites else "Todos los archivos")
@@ -1025,12 +1035,24 @@ class Collection(QWidget):
             self.cover_loader.cancel(self)
             return
         area = self.icons.viewport().rect()
-        self.visible_covers = {
-            index.data(Qt.UserRole + 1): QPersistentModelIndex(index)
-            for row in range(self.model.rowCount())
-            if not (index := self.model.index(row, 0)).data(Qt.UserRole + 2)
-            and self.icons.visualRect(index).intersects(area)
-        }
+        # Icon rows run left to right, in ascending vertical order.
+        # Find the first visible grid line without walking the whole catalog.
+        low, high = 0, self.model.rowCount()
+        while low < high:
+            middle = (low + high) // 2
+            rect = self.icons.visualRect(self.model.index(middle, 0))
+            if rect.bottom() < area.top():
+                low = middle + 1
+            else:
+                high = middle
+        self.visible_covers = {}
+        for row in range(low, self.model.rowCount()):
+            index = self.model.index(row, 0)
+            rect = self.icons.visualRect(index)
+            if rect.top() > area.bottom():
+                break
+            if rect.intersects(area) and not index.data(COVER_READY):
+                self.visible_covers[index.data(Qt.UserRole + 1)] = QPersistentModelIndex(index)
         self.cover_loader.request(self, self.visible_covers, self.cover_loaded)
 
     def cover_loaded(self, path, icon, missing):
@@ -1221,8 +1243,9 @@ class Collection(QWidget):
         self.catalog.set_state([item.data()], state)
         if state == 0 and item.data(LAST_PAGE) is not None:
             item.setData(0, LAST_PAGE)
-        self.model.setData(index.siblingAtColumn(3), STATES[state])
+        item.setData(STATES[state], STATE_LABEL)
         if self.details_loaded:
+            self.model.setData(index.siblingAtColumn(3), STATES[state])
             stamp = self.catalog.db.execute(
                 "SELECT completed_at FROM library_files WHERE path=?", (item.data(),)
             ).fetchone()[0]

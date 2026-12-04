@@ -7,7 +7,6 @@ import zipfile
 from collections import OrderedDict
 from pathlib import Path
 
-from PIL import Image, ImageOps
 
 IMAGE_TYPES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
 EBOOK_TYPES = {".epub", ".fb2", ".txt"}
@@ -162,6 +161,8 @@ class Book:
                     bitmap.close()
             finally:
                 page.close()
+        from PIL import Image, ImageOps
+
         entry = self.entries[index]
         if entry.file_size > MAX_ENTRY:
             raise ValueError("La imagen supera el límite de 128 MB.")

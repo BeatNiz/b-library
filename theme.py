@@ -11,7 +11,7 @@ import floyd_theme
 import puebla_theme
 
 from PySide6.QtCore import Qt, QEvent, QObject, QRect, QSize
-from PySide6.QtGui import QColor, QIcon, QPalette, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFontDatabase, QIcon, QPalette, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtSvgWidgets import QSvgWidget
 from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QToolButton, QWidget
@@ -26,7 +26,33 @@ THEMES = {
     "flcl": ("FLCL · Primera temporada", "flcl/hero.webp", "flcl/wordmark.svg", "flcl/mark.svg"),
 }
 
+# Only the selected display face is registered when the library opens.
+COLLECTION_TYPE = {
+    "astro": ("cinzel/Cinzel[wght].ttf", "bold", 30, 16),
+    "prisma": ("righteous/Righteous-Regular.ttf", "normal", 31, 17),
+    "puebla": ("barlowcondensed/BarlowCondensed-BoldItalic.ttf", "italic bold", 34, 19),
+    "flcl": ("bangers/Bangers-Regular.ttf", "normal", 35, 19),
+}
+
+
+@lru_cache(maxsize=None)
+def bundled_family(path):
+    font_id = QFontDatabase.addApplicationFont(str(path))
+    families = QFontDatabase.applicationFontFamilies(font_id)
+    return families[0] if families else "Segoe UI"
+
+
+def collection_title_style(compact):
+    asset, style, large, small = COLLECTION_TYPE[active_theme()]
+    family = bundled_family(ASSETS / "fonts" / asset)
+    return f"font: {style} {small if compact else large}pt '{family}';"
+
+
 FLCL_COLORS = {
+    "#202731": "#1d3338", "#28303a": "#29464a", "#332c29": "#394941",
+    "#36404b": "#355257", "#939caa": "#84aaa0", "#b3c0ce": "#b4cec2",
+    "#e4b78d": "#ffbc89", "#fff1dc": "#fff1d2", "#29343e": "#29484a",
+    "#4d5962": "#45665f", "#767c7c": "#779e8c", "#202732": "#223e42",
     "#10151c": "#101e23", "#191f28": "#192e33", "#151b23": "#15272e",
     "#1a2029": "#192e33", "#252d37": "#254049", "#48525c": "#47656a",
     "#ebad76": "#ffc570", "#ffca91": "#ffd89a", "#edac73": "#f89085",
@@ -319,7 +345,23 @@ def apply_theme(app: QApplication, name="astro"):
     if puebla:
         style += puebla_theme.STYLE
     if name == "flcl":
-        style += "QLabel#title {font:italic bold 31pt 'Segoe UI';color:#fff2cc;} QFrame#bar {border-bottom:2px solid #f39083;} QTabBar::tab:selected {background:#264149;border-bottom-color:#ff9582;}"
+        style += """
+        QLabel#title {font:italic bold 31pt 'Bahnschrift';color:#fff1cb;}
+        QLabel#section {color:#ffe6b7;font-weight:700;}
+        QFrame#bar {background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 #263e40,stop:.6 #1c3237,stop:1 #142a30);border:1px solid #3c595a;border-bottom:2px solid #df8575;}
+        QFrame#panel,QWidget#folders {background:#192d31;border:1px solid #385054;}
+        QTabBar::tab {color:#b9cec4;border-bottom-color:#354c4d;}
+        QTabBar::tab:hover {background:#243e41;color:#fff2d1;}
+        QTabBar::tab:selected {color:#fff0ca;background:#2b4343;border-bottom-color:#ff9a82;}
+        QLineEdit#searchField {background:#12272b;border-color:#3d5958;}
+        QLineEdit#searchField:hover {background:#1c3336;border-color:#73958a;}
+        QLineEdit#searchField:focus {background:#1b3033;border-color:#ffb88f;}
+        QPushButton#primary:hover {background:#ffe2a8;border-color:#ffe9bd;}
+        QPushButton#primary:pressed {background:#f5a776;}
+        QPushButton#primary:disabled {background:#30413e;color:#9caaa0;border-color:#495a55;}
+        QTreeView::item:selected,QListView::item:selected {background:#355153;color:#fff2d6;}
+        QScrollBar::handle:hover {background:#81a092;}
+        """
     app.setStyleSheet(style)
     app.setWindowIcon(QIcon(str(ASSETS / THEMES[name][3])))
     if not hasattr(app, "chrome"):

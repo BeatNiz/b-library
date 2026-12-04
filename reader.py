@@ -1,6 +1,14 @@
+import sys
+
+# A cover process only needs the library UI when rendering an ebook, never
+# the main window or its panels. Dispatch before importing the desktop UI.
+if __name__ == "__main__" and sys.argv[1:2] == ["--cover-worker"] and len(sys.argv) == 3:
+    from cover_worker import run
+
+    sys.exit(run(sys.argv[2]))
+
 import ctypes
 import sqlite3
-import sys
 import unicodedata
 from pathlib import Path
 from functools import cached_property
@@ -60,7 +68,7 @@ from collection import Collection
 from cover_loader import CoverLoader
 from folder_settings import SettingsDialog
 from guided_tour import GuidedTour, SEEN_KEY
-from theme import THEMES, active_theme, ButtonGlyph, SearchField, apply_theme, brand_wordmark, cover_art, glyph, is_floyd, is_puebla
+from theme import ASSETS, THEMES, active_theme, ButtonGlyph, SearchField, apply_theme, brand_wordmark, collection_title_style, cover_art, glyph, is_floyd, is_puebla
 
 
 def folded(text):
@@ -126,7 +134,7 @@ class Hero(QFrame):
 
     def __init__(self, import_files, import_folder):
         super().__init__()
-        self.art = QPixmap(str(cover_art()))
+        self.load_art()
         self.setObjectName("libraryHero")
         self.club_crest = QApplication.windowIcon() if is_puebla() else None
         self.path = None
@@ -151,6 +159,24 @@ class Hero(QFrame):
         row.addStretch()
         self.set_compact(False)
 
+    def load_art(self):
+        self.art = QPixmap(str(cover_art()))
+        self.backdrop = None
+        if active_theme() == "flcl":
+            self.backdrop = QPixmap(str(ASSETS / "flcl/backdrop.webp"))
+            # Feather the edge once, so scrolling and resizing only draw pixmaps.
+            layer = QPixmap(self.art.size())
+            layer.fill(Qt.transparent)
+            painter = QPainter(layer)
+            painter.drawPixmap(0, 0, self.art)
+            painter.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+            feather = QLinearGradient(0, 0, self.art.width() * .17, 0)
+            feather.setColorAt(0, Qt.transparent)
+            feather.setColorAt(1, Qt.black)
+            painter.fillRect(layer.rect(), feather)
+            painter.end()
+            self.art = layer
+
     def set_latest(self, recent):
         self.path = recent[0] if recent else None
         self.caption = (
@@ -171,7 +197,7 @@ class Hero(QFrame):
             return
         self.compact = compact
         self.hint.setVisible(not compact)
-        self.title.setStyleSheet("font: bold 17pt Georgia;" if compact else "")
+        self.title.setStyleSheet(collection_title_style(compact))
         for w in (self.title, self.hint, self.actions):
             self.grid.removeWidget(w)
         self.grid.setRowStretch(0, 0 if compact else 1)
@@ -221,10 +247,17 @@ class Hero(QFrame):
             crest_box = QRect(round(art_rect.right() - art_width * .24 - size / 2),
                              (self.height() - size) // 2, size, size)
             self.club_crest.paint(painter, crest_box)
-        elif is_floyd() or active_theme() == "flcl":
+        elif self.backdrop is not None:
+            painter.drawPixmap(self.rect(), self.backdrop)
+            # Keep the faces at their drawn proportions across window sizes.
+            width = min(self.width() * .66, self.height() * 3.85)
+            height = width * self.art.height() / self.art.width()
+            target = QRectF(self.width() - width, (self.height() - height) * .40, width, height)
+            painter.drawPixmap(target, self.art, QRectF(self.art.rect()))
+        elif is_floyd():
             # Frame the whole prism to the right of the library controls.
-            painter.fillRect(self.rect(), QColor("#102126") if active_theme() == "flcl" else Qt.black)
-            art_width = min(self.width(), self.height() * 3 if active_theme() == "flcl" else max(round(self.width() * .68), self.height() * 3))
+            painter.fillRect(self.rect(), Qt.black)
+            art_width = min(self.width(), max(round(self.width() * .68), self.height() * 3))
             art_height = round(art_width * self.art.height() / max(1, self.art.width()))
             art_rect = QRectF(self.width() - art_width, (self.height() - art_height) / 2, art_width, art_height)
             painter.drawPixmap(art_rect, self.art, QRectF(self.art.rect()))
@@ -235,7 +268,7 @@ class Hero(QFrame):
             shade.setColorAt(0.48, QColor(14, 18, 25, 174))
             shade.setColorAt(1, QColor(14, 18, 25, 0))
             painter.fillRect(self.rect(), shade)
-        border = "#2a6694" if is_puebla() else "#303030" if is_floyd() else "#494843"
+        border = "#2a6694" if is_puebla() else "#303030" if is_floyd() else "#598078" if self.backdrop is not None else "#494843"
         painter.setPen(QPen(QColor(border), 1))
         painter.drawPath(frame)
 
@@ -655,8 +688,16 @@ class Reader(QMainWindow):
         self.update_library_bar()
         for b in (self.home_button, self.full_button):
             b.hide()
-        self.reload_scenes()
-        self.reload_seen()
+        self.history_pending = initial
+        if initial:
+            latest = self.db.execute(
+                "SELECT r.path,r.page,f.title FROM active_recent r JOIN library_files f ON f.path=r.path "
+                "ORDER BY r.used DESC,r.sequence DESC LIMIT 1"
+            ).fetchone()
+            self.collection_header.set_latest(latest)
+        else:
+            self.reload_scenes()
+            self.reload_seen()
 
     def open_settings(self):
         dialog = SettingsDialog(self.collection.settings, self)
@@ -666,11 +707,10 @@ class Reader(QMainWindow):
             app.chrome.eventFilter(self, QEvent(QEvent.Show))
             self.setWindowIcon(app.windowIcon())
             self.brand_mark.setPixmap(app.windowIcon().pixmap(34, 34))
-            from theme import ASSETS
             self.wordmark.load(str(ASSETS / THEMES[active_theme()][2]))
             self.wordmark.setFixedSize(self.wordmark.renderer().defaultSize())
             for hero in self.findChildren(Hero):
-                hero.art = QPixmap(str(cover_art()))
+                hero.load_art()
                 hero.club_crest = app.windowIcon() if is_puebla() else None
                 compact = hero.compact
                 hero.compact = None
@@ -778,7 +818,13 @@ class Reader(QMainWindow):
             self.cover_loader.cancel(self)
         if not self.book:
             self.update_library_bar()
+        if tab is self.library and self.history_pending:
+            self.reload_scenes()
+            self.reload_seen()
+            self.history_pending = False
         if self.tour is not None:
+            if tab is self.favorites and not self.favorites.shelf_nodes:
+                self.favorites.reload()
             return
         if tab is self.collection:
             self.collection.group = ""

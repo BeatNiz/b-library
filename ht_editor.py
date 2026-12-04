@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (
 
 from books import Book
 from lettering import composite, draw_layer, export_comic, page_image, read_project, write_project
-from theme import ASSETS, cover_art, glyph
+from theme import ASSETS, bundled_family, cover_art, glyph
 
 DEFAULT_FONTS = (
     "Comic Neue",
@@ -61,8 +61,8 @@ DEFAULT_FONTS = (
 
 @lru_cache(maxsize=1)
 def load_studio_fonts():
-    for path in (ASSETS / "fonts").glob("*/*.ttf"):
-        QFontDatabase.addApplicationFont(str(path))
+    for name in ("comicneue/ComicNeue-Regular.ttf", "bangers/Bangers-Regular.ttf", "kalam/Kalam-Regular.ttf"):
+        bundled_family(ASSETS / "fonts" / name)
 
 
 class StudioIllustration(QWidget):

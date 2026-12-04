@@ -1156,7 +1156,10 @@ class LibraryTests(unittest.TestCase):
                 )
                 QTest.mouseClick(fav_view.viewport(), Qt.LeftButton, pos=star)
                 self.assertEqual(fav.model.rowCount(), 1)
-                QTest.qWait(310)
+                for _ in range(60):
+                    if fav.model.rowCount() == 0:
+                        break
+                    QTest.qWait(50)
                 self.assertEqual(fav.model.rowCount(), 0)
                 self.assertIs(fav.stack.currentWidget(), fav.empty)
                 w.tabs.setCurrentWidget(c)
