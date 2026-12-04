@@ -10,6 +10,10 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from theme import THEMES, ASSETS, active_theme
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QPixmap
+
 FOLDER_MARKS = {"favorite": "Favoritos", "is_read": "Leído"}
 
 
@@ -24,6 +28,21 @@ class SettingsDialog(QDialog):
         self.tutorial_requested = False
         self.setWindowTitle("Ajustes")
         layout = QVBoxLayout(self)
+        heading = QLabel("Apariencia")
+        heading.setObjectName("section")
+        layout.addWidget(heading)
+        self.theme = QComboBox()
+        self.theme.setAccessibleName("Tema de la biblioteca")
+        for key, (name, *_assets) in THEMES.items():
+            self.theme.addItem(name, key)
+        self.theme.setCurrentIndex(self.theme.findData(active_theme()))
+        layout.addWidget(self.theme)
+        self.preview = QLabel()
+        self.preview.setFixedSize(360, 95)
+        self.preview.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self.preview)
+        self.theme.currentIndexChanged.connect(self.show_preview)
+        self.show_preview()
         title = QLabel("Marcas de carpetas")
         title.setObjectName("section")
         layout.addWidget(title)
@@ -59,6 +78,10 @@ class SettingsDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+    def show_preview(self):
+        art = QPixmap(str(ASSETS / THEMES[self.theme.currentData()][1]))
+        self.preview.setPixmap(art.scaled(self.preview.size(), Qt.KeepAspectRatio, Qt.SmoothTransformation))
+
     def update_tutorial_button(self):
         changed = any(bool(combo.currentIndex()) != includes_contents(self.settings, key)
                       for key, combo in self.choices.items())
@@ -71,4 +94,5 @@ class SettingsDialog(QDialog):
     def accept(self):
         for key, combo in self.choices.items():
             self.settings.setValue("folders/recursive/" + key, bool(combo.currentIndex()))
+        self.settings.setValue("appearance/theme", self.theme.currentData())
         super().accept()

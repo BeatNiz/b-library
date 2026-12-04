@@ -74,6 +74,8 @@ from bibliography_dialog import BibliographyDialog
 from folder_settings import includes_contents
 from catalog import (
     BIB_FIELDS,
+    FILE_FILTER,
+    CATALOG_FORMATS,
     Catalog,
     STATES,
     completion_text,
@@ -595,7 +597,7 @@ class Collection(QWidget):
         self.title_query = SearchField("Buscar título…")
         filters.addWidget(self.title_query, 1)
         self.format_filter = QComboBox()
-        self.format_filter.addItems(["Formato", "PDF", "CBR", "CBZ", "ZIP", "RAR", "7Z"])
+        self.format_filter.addItems(["Formato", *(ext[1:].upper() for ext in sorted(CATALOG_FORMATS))])
         self.format_filter.setAccessibleName("Filtrar por formato")
         filters.addWidget(self.format_filter)
         self.state_filter = QComboBox()
@@ -1420,7 +1422,7 @@ class Collection(QWidget):
     def import_files(self):
         paths, _ = QFileDialog.getOpenFileNames(
             self, "Importar accesos", "",
-            "Libros y archivos comprimidos (*.cbr *.cbz *.pdf *.zip *.rar *.7z)"
+            FILE_FILTER
         )
         try:
             self.catalog.add(paths, self.group)

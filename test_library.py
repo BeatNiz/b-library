@@ -442,13 +442,35 @@ class LibraryTests(unittest.TestCase):
             chooser.assert_called_once()
         self.assertEqual(dict(catalog.files())[str(title)], manual)
 
+    def test_ebook_progress_and_bookmark_from_collection(self):
+        from PySide6.QtWidgets import QDialog
+        path = self.root / "Capítulos.txt"
+        path.write_text("Un párrafo de la novela.\n" * 360, encoding="utf-8")
+        window = self.window
+        window.catalog.add([path])
+        window.collection.format_filter.setCurrentText("TXT")
+        window.collection.reload_files()
+        self.assertEqual(window.collection.model.item(0).data(), str(path))
+        window.collection.opened.emit(str(path))
+        window.go(2)
+        with patch.object(QDialog, "exec", return_value=QDialog.Accepted):
+            window.mark_dialog(str(path), 2, "Encuentro", "escena", True)
+        window.go(3)
+        window.home()
+        window.open_book(str(path))
+        self.assertEqual(window.index, 3)
+        window.home()
+        page, = window.db.execute("SELECT page FROM bookmarks WHERE path=? AND name='Encuentro'", (str(path),)).fetchone()
+        window.open_book(str(path), page)
+        self.assertEqual(window.index, 2)
+
     def test_recursive_import_and_independent_favorites(self):
         root = self.root / "Serie"
         deepest = root / "Extras" / "Más"
         deepest.mkdir(parents=True)
         (root / "Vacía").mkdir()
         books = [root / "A.pdf", deepest.parent / "B.cbz", deepest / "C.cbr"]
-        for path in [*books, deepest / "Notas.txt"]:
+        for path in [*books, deepest / "Notas.ini"]:
             path.touch()
         collection = self.window.collection
         tabs = self.window.tabs

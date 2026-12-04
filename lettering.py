@@ -174,7 +174,7 @@ def comic_pages(book, layers, progress):
         if not progress(i):
             raise ConversionCancelled
         name = f"{i+1:06d}"
-        if not book.pdf and not layers.get(i):
+        if not book.pdf and not book.ebook and not layers.get(i):
             entry = book.entries[i]
             if entry.file_size > MAX_ENTRY:
                 raise ValueError(f"La página {i+1} supera el límite de 128 MB.")

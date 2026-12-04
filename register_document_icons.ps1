@@ -3,11 +3,11 @@ param([string]$PortableDirectory = (Join-Path $PSScriptRoot 'dist/B-Library Port
 $ErrorActionPreference = 'Stop'
 $portable = (Resolve-Path -LiteralPath $PortableDirectory).Path
 $editions = @(
-    @{ Id = 'Astro'; Name = 'B-Library Astro Skull'; Exe = 'B-Library.exe'; Assets = '_internal/assets' },
-    @{ Id = 'Prisma'; Name = 'B-Library Prisma'; Exe = 'B-Library-var.exe'; Assets = '_internal/assets/pink-floyd' }
+    @{ Id = 'Astro'; Name = 'B-Library'; Exe = 'B-Library.exe'; Assets = '_internal/assets' }
 )
 $types = @(
-    @{ Id = 'Comic'; Name = 'Archivo de historieta'; Icon = 'document-icon.ico'; Extensions = @('.cbr', '.cbz') },
+    @{ Id = 'Comic'; Name = 'Archivo de historieta'; Icon = 'document-icon.ico'; Extensions = @('.cbr', '.cbz', '.cb7', '.cbt') },
+    @{ Id = 'Ebook'; Name = 'Libro electrónico'; Icon = 'document-icon.ico'; Extensions = @('.epub', '.fb2', '.txt') },
     @{ Id = 'PDF'; Name = 'Documento PDF'; Icon = 'pdf-icon.ico'; Extensions = @('.pdf') }
 )
 foreach ($edition in $editions) {
@@ -29,7 +29,7 @@ foreach ($edition in $editions) {
     $application = "BeatNiz.BLibrary.$($edition.Id)"
     $capabilities = "Software\BeatNiz\BLibrary\$($edition.Id)\Capabilities"
     Set-RegistryValue $capabilities 'ApplicationName' $edition.Name
-    Set-RegistryValue $capabilities 'ApplicationDescription' 'Abre archivos CBR, CBZ y PDF.'
+    Set-RegistryValue $capabilities 'ApplicationDescription' 'Abre libros electrónicos, cómics y documentos PDF.'
     Set-RegistryValue $capabilities 'ApplicationIcon' ('"{0}",0' -f $exe)
     foreach ($type in $types) {
         $progId = "$application.$($type.Id)"

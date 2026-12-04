@@ -19,31 +19,49 @@ from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QToolButton, QWid
 ASSETS = Path(__file__).resolve().parent / "assets"
 
 
-def is_floyd():
+THEMES = {
+    "astro": ("Astro Skull", "astro-skull.webp", "wordmark.svg", "reader.ico"),
+    "prisma": ("Prisma", "pink-floyd/prism.webp", "pink-floyd/wordmark.svg", "pink-floyd/prism.ico"),
+    "puebla": ("Puebla FC", "puebla/hero.svg", "puebla/wordmark.svg", "puebla/crest.ico"),
+    "flcl": ("FLCL · Primera temporada", "flcl/hero.webp", "flcl/wordmark.svg", "flcl/mark.svg"),
+}
+
+FLCL_COLORS = {
+    "#10151c": "#101e23", "#191f28": "#192e33", "#151b23": "#15272e",
+    "#1a2029": "#192e33", "#252d37": "#254049", "#48525c": "#47656a",
+    "#ebad76": "#ffc570", "#ffca91": "#ffd89a", "#edac73": "#f89085",
+    "#eda66c": "#ff9787", "#ffe3bb": "#fff1d2", "#514034": "#355655",
+    "#4b3a2f": "#355655", "#e1d4be": "#dde9db", "#ffbc79": "#ffc18b",
+}
+
+
+def active_theme():
     app = QApplication.instance()
-    return bool(app and app.property("pinkFloydEdition"))
+    return (app.property("libraryTheme") if app else None) or "astro"
+
+
+def is_floyd():
+    return active_theme() == "prisma"
 
 
 def is_puebla():
-    app = QApplication.instance()
-    return bool(app and app.property("pueblaEdition"))
+    return active_theme() == "puebla"
 
 
 def theme_color(color):
     if is_puebla():
         return puebla_theme.color(color)
+    if active_theme() == "flcl":
+        return FLCL_COLORS.get(color, color)
     return floyd_theme.color(color) if is_floyd() else color
 
 
 def cover_art():
-    if is_puebla():
-        return ASSETS / "puebla/hero.svg"
-    return ASSETS / ("pink-floyd/prism.webp" if is_floyd() else "astro-skull.webp")
+    return ASSETS / THEMES[active_theme()][1]
 
 
 def brand_wordmark():
-    folder = "puebla" if is_puebla() else "pink-floyd" if is_floyd() else ""
-    path = ASSETS / folder / "wordmark.svg"
+    path = ASSETS / THEMES[active_theme()][2]
     mark = QSvgWidget(str(path))
     if not mark.renderer().isValid():
         fallback = QLabel("B-Library")
@@ -273,9 +291,10 @@ class WindowChrome(QObject):
         return False
 
 
-def apply_theme(app: QApplication, pink_floyd=False, puebla=False):
-    app.setProperty("pinkFloydEdition", pink_floyd)
-    app.setProperty("pueblaEdition", puebla)
+def apply_theme(app: QApplication, name="astro"):
+    name = name if name in THEMES else "astro"
+    app.setProperty("libraryTheme", name)
+    pink_floyd, puebla = is_floyd(), is_puebla()
     glyph.cache_clear()
     app.setStyle("Fusion")
     palette = QPalette()
@@ -293,14 +312,16 @@ def apply_theme(app: QApplication, pink_floyd=False, puebla=False):
         palette.setColor(getattr(QPalette.ColorRole, role), QColor(theme_color(color)))
     app.setPalette(palette)
     style = STYLE
-    if pink_floyd or puebla:
+    if name != "astro":
         style = re.sub(r"#[0-9a-fA-F]{6}\b", lambda m: theme_color(m[0]), style)
     if pink_floyd:
         style += floyd_theme.STYLE.replace("@grooves@", (ASSETS / "pink-floyd/grooves.svg").as_posix())
     if puebla:
         style += puebla_theme.STYLE
+    if name == "flcl":
+        style += "QLabel#title {font:italic bold 31pt 'Segoe UI';color:#fff2cc;} QFrame#bar {border-bottom:2px solid #f39083;} QTabBar::tab:selected {background:#264149;border-bottom-color:#ff9582;}"
     app.setStyleSheet(style)
-    icon = "puebla/crest.ico" if puebla else "pink-floyd/prism.ico" if pink_floyd else "reader.ico"
-    app.setWindowIcon(QIcon(str(ASSETS / icon)))
-    app.chrome = WindowChrome(app)
-    app.installEventFilter(app.chrome)
+    app.setWindowIcon(QIcon(str(ASSETS / THEMES[name][3])))
+    if not hasattr(app, "chrome"):
+        app.chrome = WindowChrome(app)
+        app.installEventFilter(app.chrome)

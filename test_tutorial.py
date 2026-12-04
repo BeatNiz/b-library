@@ -36,6 +36,25 @@ class TutorialTests(unittest.TestCase):
         self.app.processEvents()
         return reader
 
+    def test_switch_themes_without_replacing_the_library(self):
+        from theme import THEMES, active_theme
+        reader = self.window()
+        for key in ("puebla", "flcl", "prisma", "astro"):
+            def choose(dialog):
+                dialog.theme.setCurrentIndex(dialog.theme.findData(key))
+                self.assertFalse(dialog.preview.pixmap().isNull())
+                dialog.accept()
+                return dialog.result()
+
+            with patch.object(SettingsDialog, "exec", choose):
+                reader.open_settings()
+            self.assertEqual(active_theme(), key)
+            self.assertEqual(reader.collection.settings.value("appearance/theme"), key)
+            self.assertFalse(reader.collection_header.art.isNull())
+        with patch.object(SettingsDialog, "exec", return_value=SettingsDialog.Rejected):
+            reader.open_settings()
+        self.assertEqual(active_theme(), "astro")
+
     def test_first_launch_omit_and_replay_from_settings(self):
         reader = self.window()
         reader.offer_tutorial()

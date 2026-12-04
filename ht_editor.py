@@ -611,7 +611,7 @@ class LetteringEditor(QWidget):
 
     def pick(self):
         path, _ = QFileDialog.getOpenFileName(
-            self, "Abrir en HT", "", "Cómics y proyectos (*.cbz *.cbr *.pdf *.bht)"
+            self, "Abrir en HT", "", "Cómics y proyectos (*.cbz *.cbr *.cbt *.cb7 *.pdf *.bht)"
         )
         if path:
             self.open_document(path)

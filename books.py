@@ -10,6 +10,8 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 IMAGE_TYPES = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif", ".tif", ".tiff"}
+EBOOK_TYPES = {".epub", ".fb2", ".txt"}
+COMIC_TYPES = {".cbr", ".cbz", ".cbt", ".cb7"}
 MAX_ENTRY = 128 * 1024 * 1024
 
 
@@ -25,18 +27,67 @@ def natural_key(entry):
     return [int(s) if s.isdigit() else s for s in re.split(r"(\d+)", entry.filename.casefold())]
 
 
+class TarPages:
+    def __init__(self, path):
+        import tarfile
+        self.archive = tarfile.open(path, "r:*")
+
+    def infolist(self):
+        from types import SimpleNamespace
+        return (SimpleNamespace(filename=e.name, file_size=e.size, member=e)
+                for e in self.archive if e.isfile())
+
+    def open(self, entry):
+        return self.archive.extractfile(entry.member)
+
+    def close(self):
+        self.archive.close()
+
+
+class SevenZipPages:
+    def __init__(self, path):
+        from py7zr import SevenZipFile
+        self.archive = SevenZipFile(path, max_extract_size=MAX_ENTRY)
+
+    def infolist(self):
+        from types import SimpleNamespace
+        return (SimpleNamespace(filename=e.filename, file_size=e.uncompressed or 0)
+                for e in self.archive.list() if e.is_file)
+
+    def open(self, entry):
+        from io import BytesIO
+        from py7zr.io import BytesIOFactory
+        factory = BytesIOFactory(MAX_ENTRY)
+        self.archive.reset()
+        self.archive.extract(targets=[entry.filename], factory=factory)
+        stream = factory.get(entry.filename)
+        stream.seek(0)
+        return BytesIO(stream.read())
+
+    def close(self):
+        self.archive.close()
+
+
 class Book:
     def __init__(self, path):
         self.cache = OrderedDict()
         self.cache_bytes = 0
         self.path = Path(path).resolve()
         self.pdf = self.path.suffix.lower() == ".pdf"
-        if self.pdf:
+        self.ebook = self.path.suffix.lower() in EBOOK_TYPES
+        if self.ebook:
+            from ebooks import Ebook
+            self.source = Ebook(self.path)
+        elif self.pdf:
             import pypdfium2 as pdfium
 
             self.source = pdfium.PdfDocument(self.path)
         elif self.path.suffix.lower() == ".cbz":
             self.source = zipfile.ZipFile(self.path)
+        elif self.path.suffix.lower() == ".cb7":
+            self.source = SevenZipPages(self.path)
+        elif self.path.suffix.lower() == ".cbt":
+            self.source = TarPages(self.path)
         elif self.path.suffix.lower() == ".cbr":
             import rarfile
 
@@ -44,9 +95,11 @@ class Book:
                 rarfile.UNRAR_TOOL = tool
             self.source = rarfile.RarFile(self.path)
         else:
-            raise ValueError("Selecciona un PDF, CBR o CBZ.")
+            raise ValueError("Formato de lectura no compatible.")
         try:
-            if self.pdf:
+            if self.ebook:
+                self.count = self.source.count
+            elif self.pdf:
                 self.count = len(self.source)
             else:
                 self.entries = sorted(
@@ -83,6 +136,8 @@ class Book:
         return self._render(index, 94, 102, False, 1)
 
     def cover(self):
+        if self.ebook and self.source.cover_image is not None:
+            return self.source.cover_image
         return self._render(0, 300, 370, False, 1, jpeg_preview=True)
 
     def editing_page(self, index):
@@ -94,6 +149,9 @@ class Book:
             fit = fixed_scale or (width / w if fit_width else min(width / w, height / h))
             return min(fit * zoom, math.sqrt(12_000_000 / (w * h)), 16000 / max(w, h))
 
+        if self.ebook:
+            from ebooks import PAGE
+            return self.source.render(index, scale(*PAGE))
         if self.pdf:
             page = self.source[index]
             try:

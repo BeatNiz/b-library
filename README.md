@@ -1,6 +1,6 @@
 # B-Library
 
-Lector de PDF y cómics CBR/CBZ para Windows. Abre el ejecutable y arrastra un libro a la ventana, o pulsa **Abrir…**. La biblioteca abre en **Mi colección**. Desde el lector puedes volver con **Biblioteca**.
+Lector de libros EPUB, FictionBook (FB2), TXT, PDF y cómics CBR, CBZ, CBT y CB7 para Windows. Los ebooks sin DRM se muestran en páginas estables para guardar el progreso y volver a un marcador incluso al cambiar el zoom. EPUB y FB2 admiten texto e ilustraciones rasterizadas. La maquetación se adapta al lector. Abre el ejecutable y arrastra un libro a la ventana, o pulsa **Abrir…**. La biblioteca abre en **Mi colección**. Desde el lector puedes volver con **Biblioteca**.
 
 Pulsa **BEATNIZ** en la cabecera para abrir el perfil del autor en GitHub. Al iniciar, B-Library verifica el crédito y su enlace mediante SHA-256. El ejecutable de Windows comprueba también su autoría en las propiedades del archivo. Si la comprobación falla, se muestra un aviso antes de abrir la biblioteca.
 
@@ -18,7 +18,7 @@ La primera vez que abras el programa, el tutorial señalará los controles de la
 
 ## Organizar y centralizar
 
-**Mi colección** reúne los accesos internos a PDF, CBR y CBZ. Puedes importar archivos o el árbol de una carpeta desde **Importar / Exportar**, crear carpetas y subcarpetas virtuales y usar **Agrupar en…** con varios archivos seleccionados. Un doble clic abre el libro. Las vistas disponibles son lista, detalles e íconos grandes, medianos o pequeños. Haz clic derecho sobre una carátula, una fila o un título de **Vistos** para gestionar ese archivo o la selección completa. **Dejar de gestionar…** retira el acceso y conserva el original. **Borrar del dispositivo…** muestra los archivos seleccionados y solicita confirmación antes de enviarlos a la Papelera de reciclaje de Windows. Si falla el envío de un archivo, su acceso permanece en la colección.
+**Mi colección** reúne los accesos internos a los libros y cómics compatibles. Puedes importar archivos o el árbol de una carpeta desde **Importar / Exportar**, crear carpetas y subcarpetas virtuales y usar **Agrupar en…** con varios archivos seleccionados. Un doble clic abre el libro. Las vistas disponibles son lista, detalles e íconos grandes, medianos o pequeños. Haz clic derecho sobre una carátula, una fila o un título de **Vistos** para gestionar ese archivo o la selección completa. **Dejar de gestionar…** retira el acceso y conserva el original. **Borrar del dispositivo…** muestra los archivos seleccionados y solicita confirmación antes de enviarlos a la Papelera de reciclaje de Windows. Si falla el envío de un archivo, su acceso permanece en la colección.
 
 En **Mi colección** y **Favoritos**, pulsa **Seleccionar** y haz clic en los títulos que quieras marcar. Un segundo clic desmarca ese título. **Seleccionar todo** abarca los resultados del filtro actual. En **Marcar como…** puedes añadir o quitar favoritos y establecer el estado de lectura del grupo. **Gestionar selección** permite agrupar esos títulos en una carpeta virtual, mover los archivos originales a una carpeta de Windows, dejar de gestionarlos conservando los originales o enviarlos a la Papelera. La confirmación de retirada o borrado incluye el número de archivos y sus rutas. **Sin empezar** devuelve los títulos seleccionados a la primera página. Pulsa **Listo** para salir. También puedes usar Ctrl+clic o Mayús+clic en la vista normal.
 
@@ -120,23 +120,11 @@ El zoom se aplica sobre el ajuste elegido. En los cómics se ordenan las imágen
 
 ### Carpeta portable (Windows x64)
 
-Ejecuta `powershell -ExecutionPolicy Bypass -File .\build.ps1 -Portable`. La entrega queda en **dist\B-Library Portable**. Abre **B-Library.exe** para Astro Skull, **B-Library-var.exe** para Prisma o **B-Library-Puebla.exe** para Puebla FC. Los lanzadores comparten las dependencias en **_internal** y el perfil en **Datos**.
+Ejecuta `powershell -ExecutionPolicy Bypass -File .\build.ps1 -ShareZips`. El único ejecutable es **dist\B-Library Portable\B-Library.exe**. En **Ajustes → Apariencia**, elige Astro Skull, Prisma, Puebla FC o FLCL y pulsa **Guardar**. El cambio se aplica en la ventana abierta y se recuerda en el perfil portable.
 
-Con `-ShareZips`, la compilación también genera en **dist** un ZIP independiente por edición. Cada ZIP contiene un lanzador y todas sus dependencias, sin los datos del perfil local. Extrae la carpeta completa antes de abrir el ejecutable en Windows x64.
+Para compartir la aplicación, extrae **dist\B-Library Portable.zip** completo en el otro equipo. Contiene todos los temas y dependencias.
 
-La primera vez que abres la carpeta portable, B-Library copia la biblioteca y los ajustes existentes del equipo, si los encuentra. A partir de entonces guarda ahí el avance, favoritos, marcadores y preferencias. Para llevar tus libros contigo, cierra la lectura y usa **Importar / Exportar → Centralizar en…** para moverlos a una subcarpeta **Libros** dentro de la carpeta portable, o copia allí los archivos nuevos antes de importarlos. Los libros externos conservan sus rutas originales. Cierra ambos lanzadores antes de mover la carpeta o expulsar la unidad.
-
-### Ejecutable de un solo archivo
-
-En Windows x64 con Python 3.13 y UnRAR de RARLAB, ejecuta desde esta carpeta con PowerShell:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\build.ps1
-```
-
-Con el parámetro `-PinkFloyd`, el mismo script genera **dist\B-Library Pink Floyd.exe**, con interfaz negra y un prisma que descompone la luz en la portada y el icono. Ambas ediciones usan la misma colección, marcadores y preferencias de lectura.
-
-El script crea un entorno local, instala las versiones de `requirements.txt` y genera **dist\B-Library.exe**. Busca UnRAR en la instalación estándar de WinRAR. Para otra ubicación, agrega `-Unrar "D:\Herramientas\UnRAR.exe"` al comando. El ejecutable incluye Python, PDFium y UnRAR para poder copiarlo a otro equipo Windows x64.
+La primera vez que abres la carpeta portable, B-Library copia la biblioteca y los ajustes existentes del equipo, si los encuentra. A partir de entonces guarda ahí el avance, favoritos, marcadores y preferencias. Para llevar tus libros contigo, cierra la lectura y usa **Importar / Exportar → Centralizar en…** para moverlos a una subcarpeta **Libros** dentro de la carpeta portable, o copia allí los archivos nuevos antes de importarlos. Los libros externos conservan sus rutas originales. Cierra B-Library antes de mover la carpeta o expulsar la unidad.
 
 Para ejecutar desde el código después de compilar:
 

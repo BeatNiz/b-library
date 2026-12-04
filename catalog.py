@@ -11,8 +11,11 @@ from pathlib import Path
 
 from archives import ARCHIVE_FORMATS
 
-FORMATS = {".pdf", ".cbr", ".cbz"}
+from books import COMIC_TYPES, EBOOK_TYPES
+
+FORMATS = {".pdf"} | COMIC_TYPES | EBOOK_TYPES
 CATALOG_FORMATS = FORMATS | ARCHIVE_FORMATS
+FILE_FILTER = "Libros y archivos comprimidos (" + " ".join("*" + ext for ext in sorted(CATALOG_FORMATS)) + ")"
 
 
 STATES = ("Sin empezar", "En lectura", "Terminado")

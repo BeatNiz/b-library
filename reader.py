@@ -55,12 +55,12 @@ from PySide6.QtWidgets import (
 from archives import ARCHIVE_FORMATS
 from authorship import CreditError, verify_credit_label, verify_executable_credit
 from books import Book
-from catalog import Catalog
+from catalog import Catalog, FILE_FILTER
 from collection import Collection
 from cover_loader import CoverLoader
 from folder_settings import SettingsDialog
 from guided_tour import GuidedTour, SEEN_KEY
-from theme import ButtonGlyph, SearchField, apply_theme, brand_wordmark, cover_art, glyph, is_floyd, is_puebla
+from theme import THEMES, active_theme, ButtonGlyph, SearchField, apply_theme, brand_wordmark, cover_art, glyph, is_floyd, is_puebla
 
 
 def folded(text):
@@ -156,7 +156,7 @@ class Hero(QFrame):
         self.caption = (
             f"{recent[2] or Path(self.path).stem}   ·   Pág. {recent[1]+1}"
             if recent
-            else "Organiza tus PDF, CBR y CBZ en carpetas."
+            else "Organiza tus libros, cómics y manga en carpetas."
         )
         self.resume.setVisible(bool(recent))
         self.resume.setToolTip(self.caption)
@@ -221,10 +221,10 @@ class Hero(QFrame):
             crest_box = QRect(round(art_rect.right() - art_width * .24 - size / 2),
                              (self.height() - size) // 2, size, size)
             self.club_crest.paint(painter, crest_box)
-        elif is_floyd():
+        elif is_floyd() or active_theme() == "flcl":
             # Frame the whole prism to the right of the library controls.
-            painter.fillRect(self.rect(), Qt.black)
-            art_width = min(self.width(), max(round(self.width() * .68), self.height() * 3))
+            painter.fillRect(self.rect(), QColor("#102126") if active_theme() == "flcl" else Qt.black)
+            art_width = min(self.width(), self.height() * 3 if active_theme() == "flcl" else max(round(self.width() * .68), self.height() * 3))
             art_height = round(art_width * self.art.height() / max(1, self.art.width()))
             art_rect = QRectF(self.width() - art_width, (self.height() - art_height) / 2, art_width, art_height)
             painter.drawPixmap(art_rect, self.art, QRectF(self.art.rect()))
@@ -399,13 +399,14 @@ class Reader(QMainWindow):
         main.setContentsMargins(14, 8, 14, 10)
         main.setSpacing(8)
         self.bar, bar = surface(QHBoxLayout, "bar")
-        mark = label("")
+        self.brand_mark = mark = label("")
         mark.setPixmap(self.windowIcon().pixmap(34, 34))
         bar.addWidget(mark)
         brand = QVBoxLayout()
         brand.setContentsMargins(0, 0, 0, 0)
         brand.setSpacing(0)
-        brand.addWidget(brand_wordmark())
+        self.wordmark = brand_wordmark()
+        brand.addWidget(self.wordmark)
         credit = QLabel('Por <a href="https://github.com/BeatNiz" style="color:#edb687">BEATNIZ</a>')
         credit.setObjectName("authorCredit")
         credit.setTextFormat(Qt.RichText)
@@ -659,7 +660,31 @@ class Reader(QMainWindow):
 
     def open_settings(self):
         dialog = SettingsDialog(self.collection.settings, self)
-        dialog.exec()
+        if dialog.exec() == QDialog.Accepted and dialog.theme.currentData() != active_theme():
+            app = QApplication.instance()
+            apply_theme(app, dialog.theme.currentData())
+            app.chrome.eventFilter(self, QEvent(QEvent.Show))
+            self.setWindowIcon(app.windowIcon())
+            self.brand_mark.setPixmap(app.windowIcon().pixmap(34, 34))
+            from theme import ASSETS
+            self.wordmark.load(str(ASSETS / THEMES[active_theme()][2]))
+            self.wordmark.setFixedSize(self.wordmark.renderer().defaultSize())
+            for hero in self.findChildren(Hero):
+                hero.art = QPixmap(str(cover_art()))
+                hero.club_crest = app.windowIcon() if is_puebla() else None
+                compact = hero.compact
+                hero.compact = None
+                hero.set_compact(compact)
+                hero.update()
+            for icon in self.findChildren(ButtonGlyph):
+                icon.refresh()
+            for panel in (self.collection, self.favorites):
+                panel.empty.setObjectName("emptySleeve" if is_floyd() else "caption")
+                panel.empty.style().polish(panel.empty)
+            for i, symbol in enumerate(("library", "favorite", "scenes")):
+                self.tabs.setTabIcon(i, glyph(symbol, "active" if self.tabs.currentIndex() == i else "idle"))
+            if not self.book:
+                self.update_library_bar()
         replay = dialog.tutorial_requested
         dialog.deleteLater()
         if replay:
@@ -882,7 +907,7 @@ class Reader(QMainWindow):
             self,
             "Abrir archivo",
             "",
-            "Libros y archivos comprimidos (*.pdf *.cbr *.cbz *.zip *.rar *.7z)",
+            FILE_FILTER,
             options=QFileDialog.DontUseNativeDialog,
         )
         if path:
@@ -1317,7 +1342,7 @@ def set_native_window_icons(window):
             user.SendMessageW(hwnd, 0x0080, kind, icon)
 
 
-def main(pink_floyd=False, puebla=False):
+def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--cover-worker":
         from cover_worker import run
 
@@ -1326,13 +1351,16 @@ def main(pink_floyd=False, puebla=False):
     # Portable builds have separate branded executables. Let Explorer use the
     # executable's own shell identity and embedded icon, even after relocation.
     if sys.platform == "win32" and not getattr(sys, "frozen", False):
-        edition = ".Puebla" if puebla else ".PinkFloyd" if pink_floyd else ""
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
-            "BeatNiz.BLibrary" + edition
+            "BeatNiz.BLibrary"
         )
     app = QApplication(sys.argv)
     app.setApplicationName("B-Library")
-    apply_theme(app, pink_floyd=pink_floyd, puebla=puebla)
+    from PySide6.QtCore import QSettings
+    root = portable_root()
+    settings = (QSettings(str(root / "Datos" / "ajustes.ini"), QSettings.IniFormat)
+                if root else QSettings("BeatNiz", "B-Library"))
+    apply_theme(app, settings.value("appearance/theme", "astro"))
     try:
         if sys.platform == "win32" and getattr(sys, "frozen", False):
             verify_executable_credit(sys.executable)
@@ -1349,13 +1377,12 @@ def main(pink_floyd=False, puebla=False):
         return 1
     if sys.platform == "win32" and getattr(sys, "frozen", False):
         from win32com.propsys import propsys, pscon
-        edition = "Puebla" if puebla else "Prisma" if pink_floyd else "Astro"
         store = propsys.SHGetPropertyStoreForWindow(int(window.winId()))
         for key, value in (
             (pscon.PKEY_AppUserModel_RelaunchCommand, f'"{sys.executable}"'),
-            (pscon.PKEY_AppUserModel_RelaunchDisplayNameResource, "B-Library Puebla FC" if puebla else "B-Library"),
+            (pscon.PKEY_AppUserModel_RelaunchDisplayNameResource, "B-Library"),
             (pscon.PKEY_AppUserModel_RelaunchIconResource, f"{sys.executable},0"),
-            (pscon.PKEY_AppUserModel_ID, "BeatNiz.BLibrary.Portable." + edition),
+            (pscon.PKEY_AppUserModel_ID, "BeatNiz.BLibrary.Portable.Astro"),
         ):
             store.SetValue(key, propsys.PROPVARIANTType(value))
         store.Commit()

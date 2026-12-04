@@ -12,7 +12,7 @@ def publish():
     build = project / "build"
     staged = build / "portable-stage" / "B-Library Portable"
     release = project / "dist" / staged.name
-    parts = ("B-Library.exe", "B-Library-var.exe", "B-Library-Puebla.exe", "_internal")
+    parts = ("B-Library.exe", "_internal")
     for base in (staged, release):
         if base.resolve() != base or any((base / part).resolve() != base / part for part in parts):
             raise OSError(f"La carpeta de publicación contiene un enlace: {base}")
@@ -24,6 +24,10 @@ def publish():
     backup = Path(mkdtemp(prefix="portable-old-", dir=build))
     installed = []
     try:
+        for legacy in ("B-Library-var.exe", "B-Library-Puebla.exe"):
+            old = release / legacy
+            if old.is_file():
+                old.rename(backup / legacy)
         for part in parts:
             target = release / part
             if target.exists():

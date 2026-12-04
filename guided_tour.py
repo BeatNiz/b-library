@@ -28,7 +28,7 @@ def tour_steps(reader):
         return editor, editor.open_button if editor.doc is not None else editor.start_button
 
     return [
-        (collection, reader.collection_header.import_button, "Añade tu primer título", "Usa Importar archivos para añadir PDF, CBR o CBZ. Con Importar carpeta puedes incorporar una serie completa con sus subcarpetas."),
+        (collection, reader.collection_header.import_button, "Añade tu primer título", "Usa Importar archivos para añadir libros electrónicos, PDF y cómics. Con Importar carpeta puedes incorporar una serie completa con sus subcarpetas."),
         (collection, collection.new_shelf, "Organiza tu colección", "Crea carpetas para ordenar tu colección por serie, autor o género. Puedes reunir en ellas títulos guardados en distintos lugares del disco."),
         (collection, collection.stack, "Abre y marca tus lecturas", "Haz doble clic en una portada para leer. La estrella la guarda en Favoritos y el icono de libro la marca como leída. Dentro del lector encontrarás doble página, modo manga y marcadores."),
         (collection, collection.multi_select, "Selecciona varios títulos", "En Mi colección o Favoritos, pulsa Seleccionar y haz clic en cada título. Otro clic lo quita de la selección. Pulsa Listo cuando termines."),
