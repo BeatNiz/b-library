@@ -2,6 +2,8 @@
 
 Lector de libros EPUB, FictionBook (FB2), TXT, PDF y cómics CBR, CBZ, CBT y CB7 para Windows. Los ebooks sin DRM se muestran en páginas estables para guardar el progreso y volver a un marcador incluso al cambiar el zoom. EPUB y FB2 admiten texto e ilustraciones rasterizadas. La maquetación se adapta al lector. Abre el ejecutable y arrastra un libro a la ventana, o pulsa **Abrir…**. La biblioteca abre en **Mi colección**. Desde el lector puedes volver con **Biblioteca**.
 
+En el primer inicio, elige las extensiones que quieres vincular y confirma B-Library en **Aplicaciones predeterminadas** de Windows. También puedes pulsar **Omitir** y volver desde **Ajustes → Formatos asociados…**. Abrir un archivo vinculado desde el Explorador te lleva directamente al visor, en la última página leída. Abrir **B-Library.exe** te lleva a **Mi colección**.
+
 Pulsa **BEATNIZ** en la cabecera para abrir el perfil del autor en GitHub. Al iniciar, B-Library verifica el crédito y su enlace mediante SHA-256. El ejecutable de Windows comprueba también su autoría en las propiedades del archivo. Si la comprobación falla, se muestra un aviso antes de abrir la biblioteca.
 
 El tema **Astro Skull** combina una portada ilustrada de ciencia ficción, un emblema orbital y controles de alto contraste en tonos de tinta y ámbar. **Escenas y vistos** reúne los marcadores de todos tus libros y el historial de lectura. Haz clic en una escena para abrir su página. **Ctrl+F** enfoca el buscador de la pestaña actual o los marcadores del libro abierto.

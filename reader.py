@@ -67,7 +67,7 @@ from PySide6.QtWidgets import (
 from archives import ARCHIVE_FORMATS
 from authorship import CreditError, verify_credit_label, verify_executable_credit
 from books import Book
-from catalog import Catalog, FILE_FILTER
+from catalog import Catalog, FILE_FILTER, FORMATS
 from collection import Collection
 from cover_loader import CoverLoader
 from folder_settings import SettingsDialog
@@ -470,7 +470,7 @@ class Scenes(QFrame):
 
 
 class Reader(QMainWindow):
-    def __init__(self):
+    def __init__(self, document=None):
         super().__init__()
         self.resize(1040, 740)
         self.setMinimumSize(760, 440)
@@ -550,7 +550,7 @@ class Reader(QMainWindow):
         self.library = QWidget()
         self.tabs = QTabWidget()
         self.stack.addWidget(self.tabs)
-        self.collection = Collection(self.catalog, cover_loader=self.cover_loader)
+        self.collection = Collection(self.catalog, cover_loader=self.cover_loader, defer_load=bool(document))
         self.collection_header = Hero(self.collection.import_files, self.collection.import_folder)
         self.collection_header.resumed.connect(self.open_book)
         self.collection.layout().insertWidget(0, self.collection_header)
@@ -657,6 +657,10 @@ class Reader(QMainWindow):
             shortcut.activated.connect(fn)
             self.shortcuts.append(shortcut)
         self.home(initial=True)
+        if document:
+            self.open_book(document)
+            if self.book is None:
+                self.collection.reload()
 
     def build_reader(self):
         self.reading = QWidget()
@@ -1474,7 +1478,10 @@ def main():
     try:
         if sys.platform == "win32" and getattr(sys, "frozen", False):
             verify_executable_credit(sys.executable)
-        window = Reader()
+        arguments = app.arguments()[1:]
+        path = arguments[0] if arguments else None
+        document = path if path and Path(path).suffix.lower() in FORMATS else None
+        window = Reader(document)
         window.setWindowIcon(app.windowIcon())
     except CreditError:
         QMessageBox.critical(None, "Crédito de autoría no válido",
@@ -1499,9 +1506,16 @@ def main():
     window.show()
     if sys.platform == "win32" and getattr(sys, "frozen", False):
         set_native_window_icons(window)
-    if len(sys.argv) > 1:
-        window.open_book(sys.argv[1])
-    QTimer.singleShot(0, window.offer_tutorial)
+    if path and not document:
+        window.open_book(path)
+
+    def offer_setup():
+        from file_associations import configure_associations
+        configure_associations(window, first_run=True)
+        if not path:
+            window.offer_tutorial()
+
+    QTimer.singleShot(0, offer_setup)
     return app.exec()
 
 

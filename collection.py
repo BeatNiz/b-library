@@ -503,7 +503,7 @@ class Collection(QWidget):
     pdf_requested = Signal(str)
     changed = Signal()
 
-    def __init__(self, catalog, *, favorites=False, cover_loader=None):
+    def __init__(self, catalog, *, favorites=False, cover_loader=None, defer_load=False):
         super().__init__()
         self.catalog = catalog
         self.job = None
@@ -739,7 +739,7 @@ class Collection(QWidget):
         if not favorites:
             self.tree.itemExpanded.connect(lambda item: self.save_expansion(item, True))
             self.tree.itemCollapsed.connect(lambda item: self.save_expansion(item, False))
-        if not favorites:
+        if not favorites and not defer_load:
             self.reload()
 
     def menu(self, parent):

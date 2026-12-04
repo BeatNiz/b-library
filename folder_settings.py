@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+import sys
+
 from theme import THEMES, ASSETS, active_theme
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
@@ -63,6 +65,11 @@ class SettingsDialog(QDialog):
         )
         note.setWordWrap(True)
         layout.addWidget(note)
+        if sys.platform == "win32":
+            from file_associations import configure_associations
+            formats = QPushButton("Formatos asociados…")
+            formats.clicked.connect(lambda: configure_associations(self))
+            layout.addWidget(formats)
         help_title = QLabel("Tutorial guiado")
         help_title.setObjectName("section")
         layout.addWidget(help_title)
