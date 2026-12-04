@@ -277,6 +277,157 @@ class PdfEditorTests(unittest.TestCase):
         with closing(pe.doc[1]) as second:
             self.assertTrue(find_on_page(second, "123456789"))
 
+    def test_text_box_appearance_move_resize_and_reopen(self):
+        from pdf_fields import text_boxes
+        from pdf_document import render_page
+
+        pe = self.pe
+        self.assertTrue(pe.open_document(self.source))
+        pe.insert_blank()
+        pe.mode.setCurrentText("Caja de texto")
+        rect = (100.0, 200.0, 260.0, 256.0)
+        with patch.object(
+            QInputDialog, "getMultiLineText", return_value=("México 2026", True)
+        ):
+            pe.edit_box(None, rect, True)
+        self.assertEqual(text_boxes(pe.page), [(0, rect, "México 2026")])
+
+        def has_ink(page, bounds):
+            image, mapping = render_page(page, 1)
+            l, b, r, t = bounds
+            x, y = mapping.to_bitmap(l, t)
+            xx, yy = mapping.to_bitmap(r, b)
+            return any(
+                image.pixelColor(i, j).red() < 120
+                for i in range(x, xx)
+                for j in range(y, yy)
+            )
+
+        self.assertTrue(has_ink(pe.page, rect))
+        moved = (210.0, 400.0, 450.0, 480.0)
+        pe.edit_box(0, moved, False)
+        self.assertTrue(has_ink(pe.page, moved))
+        self.assertFalse(has_ink(pe.page, rect))
+        pe.undo_action.trigger()
+        self.assertEqual(text_boxes(pe.page)[0][1], rect)
+        pe.redo_action.trigger()
+        target = self.root / "caja.pdf"
+        with patch.object(
+            QFileDialog, "getSaveFileName", return_value=(str(target), "")
+        ):
+            self.assertTrue(pe.save())
+        with closing(pdfium.PdfDocument(target)) as copy, closing(copy[1]) as page:
+            self.assertEqual(text_boxes(page), [(0, moved, "México 2026")])
+            self.assertTrue(has_ink(page, moved))
+
+    def test_text_box_mouse_gestures(self):
+        from pdf_fields import text_boxes
+
+        pe = self.pe
+        self.w.show()
+        self.w.select_pdf_editor()
+        self.assertTrue(pe.open_document(self.source))
+        self.app.processEvents()
+        pe.mode.setCurrentText("Caja de texto")
+        canvas = pe.canvas
+
+        def drag(start, end):
+            QTest.mousePress(canvas, Qt.LeftButton, pos=start)
+            QTest.mouseMove(canvas, end)
+            QTest.mouseRelease(canvas, Qt.LeftButton, pos=end)
+
+        with patch.object(
+            QInputDialog, "getMultiLineText", return_value=("Prueba", True)
+        ):
+            drag(QPoint(15, 20), QPoint(140, 62))
+        original = canvas.screen_rect(text_boxes(pe.page)[0][1])
+        delta = QPoint(18, 12)
+        drag(original.center(), original.center() + delta)
+        moved = canvas.screen_rect(text_boxes(pe.page)[0][1])
+        self.assertLessEqual(
+            (moved.center() - original.center() - delta).manhattanLength(), 2
+        )
+        drag(moved.bottomRight(), moved.bottomRight() + delta)
+        resized = canvas.screen_rect(text_boxes(pe.page)[0][1])
+        self.assertGreater(resized.width(), moved.width())
+        self.assertGreater(resized.height(), moved.height())
+
+    def test_interactive_form_round_trip(self):
+        from PySide6.QtWidgets import (
+            QDialog,
+            QLineEdit,
+            QComboBox,
+            QCheckBox,
+            QRadioButton,
+            QListWidget,
+        )
+        from pdf_fields import FieldsDialog, fields
+
+        source = self.root / "formulario.pdf"
+        common = "/Type /Annot /Subtype /Widget /P 3 0 R /F 4"
+        objects = [
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm 4 0 R >>",
+            "<< /Type /Pages /Count 1 /Kids [3 0 R] >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 500] /Resources << >> /Annots [5 0 R 6 0 R 7 0 R 11 0 R 12 0 R 13 0 R] >>",
+            "<< /Fields [5 0 R 6 0 R 7 0 R 10 0 R 13 0 R] /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 8 0 R >> >> >>",
+            f"<< {common} /FT /Tx /T (Nombre) /Rect [30 400 300 430] >>",
+            f"<< {common} /FT /Btn /T (Confirmado) /Rect [30 300 50 320] /AS /Off /V /Off /AP << /N << /Off 9 0 R /Yes 9 0 R >> >> >>",
+            f"<< {common} /FT /Ch /T (Ciudad) /Ff 131072 /Opt [(Puebla)(Mexico)] /Rect [30 230 220 255] >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+            "<< /Type /XObject /Subtype /Form /BBox [0 0 20 20] /Length 0 >>\nstream\n\nendstream",
+            "<< /FT /Btn /Ff 32768 /T (Turno) /Kids [11 0 R 12 0 R] >>",
+            f"<< {common} /Parent 10 0 R /Rect [25 180 45 200] /AS /Off /AP << /N << /Off 9 0 R /AM 9 0 R >> >> >>",
+            f"<< {common} /Parent 10 0 R /Rect [65 180 85 200] /AS /Off /AP << /N << /Off 9 0 R /PM 9 0 R >> >> >>",
+            f"<< {common} /FT /Ch /Ff 2097152 /T (Materias) /Opt [(A)(B)(C)] /Rect [20 30 200 150] >>",
+        ]
+        data = bytearray(b"%PDF-1.7\n")
+        offsets = []
+        for i, obj in enumerate(objects, 1):
+            offsets.append(len(data))
+            data.extend(f"{i} 0 obj\n{obj}\nendobj\n".encode())
+        start = len(data)
+        data.extend(f"xref\n0 {len(objects)+1}\n0000000000 65535 f \n".encode())
+        for offset in offsets:
+            data.extend(f"{offset:010} 00000 n \n".encode())
+        data.extend(
+            f"trailer << /Size {len(objects)+1} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF".encode()
+        )
+        source.write_bytes(data)
+        pe = self.pe
+        self.assertTrue(pe.open_document(source))
+
+        def complete(dialog):
+            dialog.findChild(QLineEdit).setText("María")
+            dialog.findChild(QCheckBox).setChecked(True)
+            dialog.findChild(QComboBox).setCurrentIndex(1)
+            dialog.findChildren(QRadioButton)[1].setChecked(True)
+            listing = dialog.findChild(QListWidget)
+            listing.item(0).setSelected(True)
+            listing.item(2).setSelected(True)
+            return QDialog.Accepted
+
+        with (
+            patch.object(FieldsDialog, "exec", complete),
+            patch.object(
+                QMessageBox, "warning", side_effect=lambda _, title, msg: self.fail(msg)
+            ),
+        ):
+            pe.edit_fields()
+        target = self.root / "relleno.pdf"
+        with patch.object(
+            QFileDialog, "getSaveFileName", return_value=(str(target), "")
+        ):
+            self.assertTrue(pe.save())
+        with closing(pdfium.PdfDocument(target)) as doc:
+            doc.init_forms()
+            with closing(doc[0]) as page:
+                self.assertEqual(
+                    [f.value for f in fields(page, doc.formenv)],
+                    ["María", True, (1,), False, True, (0, 2)],
+                )
+        pe.undo_action.trigger()
+        self.assertEqual(fields(pe.page, pe.doc.formenv)[0].value, "")
+
     def test_import_blank_and_export_page_ranges(self):
         pe = self.pe
         original = self.source.read_bytes()

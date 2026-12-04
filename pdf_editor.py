@@ -49,7 +49,12 @@ from pdf_document import (
 from theme import SearchField, glyph
 
 
+from pdf_fields import FieldsDialog, fields, fill_fields, text_boxes, write_box
+
+
 class PdfCanvas(QLabel):
+    box_changed = Signal(object, object, bool)
+    field_clicked = Signal(int)
     picked = Signal(object)
 
     def __init__(self):
@@ -58,7 +63,37 @@ class PdfCanvas(QLabel):
         self.boxes = []
         self.start = self.end = None
         self.mode = "Seleccionar"
+        self.entries = []
+        self.target = None
+        self.gesture = ""
+        self.setMouseTracking(True)
         self.setCursor(Qt.CrossCursor)
+
+    def screen_rect(self, bounds):
+        l, b, r, t = bounds
+        return QRect(
+            QPoint(*self.mapping.to_bitmap(l, t)), QPoint(*self.mapping.to_bitmap(r, b))
+        ).normalized()
+
+    def hit(self, pos):
+        for key, bounds in reversed(self.entries):
+            rect = self.screen_rect(bounds)
+            if rect.adjusted(-3, -3, 3, 3).contains(pos):
+                return key, rect
+        return None, None
+
+    def draft_rect(self):
+        if self.gesture == "move":
+            rect = self.original.translated(self.end - self.start)
+            rect.moveLeft(max(0, min(self.width() - rect.width(), rect.left())))
+            rect.moveTop(max(0, min(self.height() - rect.height(), rect.top())))
+            return rect
+        if self.gesture == "resize":
+            rect = QRect(self.original)
+            rect.setRight(max(rect.left() + 6, self.end.x()))
+            rect.setBottom(max(rect.top() + 6, self.end.y()))
+            return rect.intersected(self.rect())
+        return QRect(self.start, self.end).normalized().intersected(self.rect())
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -71,17 +106,57 @@ class PdfCanvas(QLabel):
             x, y = self.mapping.to_bitmap(l, t)
             x2, y2 = self.mapping.to_bitmap(r, b)
             p.drawRect(QRect(QPoint(x, y), QPoint(x2, y2)).normalized())
+        if self.mode in ("Caja de texto", "Formulario"):
+            p.setPen(QPen(QColor("#48aca8"), 1, Qt.DashLine))
+            p.setBrush(Qt.NoBrush)
+            for _, bounds in self.entries:
+                rect = self.screen_rect(bounds)
+                p.drawRect(rect)
+                if self.mode == "Caja de texto":
+                    p.fillRect(
+                        QRect(rect.bottomRight() - QPoint(6, 6), QSize(7, 7)),
+                        QColor("#48aca8"),
+                    )
         if self.start is not None:
             p.setBrush(QColor(86, 154, 226, 75))
-            p.drawRect(QRect(self.start, self.end).normalized())
+            p.drawRect(self.draft_rect())
         p.end()
 
     def mousePressEvent(self, event):
         if self.mapping and event.button() == Qt.LeftButton:
-            self.start = self.end = event.position().toPoint()
+            pos = event.position().toPoint()
+            self.target, self.original = self.hit(pos)
+            if self.mode == "Formulario":
+                if self.target is not None:
+                    self.field_clicked.emit(self.target)
+                return
+            self.gesture = ""
+            if self.mode == "Caja de texto" and self.original is not None:
+                self.gesture = (
+                    "resize"
+                    if (pos - self.original.bottomRight()).manhattanLength() <= 14
+                    else "move"
+                )
+            self.start = self.end = pos
             self.update()
 
     def mouseMoveEvent(self, event):
+        if (
+            self.start is None
+            and self.mapping
+            and self.mode in ("Caja de texto", "Formulario")
+        ):
+            pos = event.position().toPoint()
+            _, rect = self.hit(pos)
+            cursor = Qt.CrossCursor
+            if rect is not None:
+                if self.mode == "Formulario":
+                    cursor = Qt.PointingHandCursor
+                elif (pos - rect.bottomRight()).manhattanLength() <= 14:
+                    cursor = Qt.SizeFDiagCursor
+                else:
+                    cursor = Qt.SizeAllCursor
+            self.setCursor(cursor)
         if self.start is not None:
             self.end = event.position().toPoint()
             self.update()
@@ -90,6 +165,23 @@ class PdfCanvas(QLabel):
         if self.start is None or not self.mapping or event.button() != Qt.LeftButton:
             return
         pos = event.position().toPoint()
+        if self.mode == "Caja de texto":
+            self.end = pos
+            rect = self.draft_rect()
+            click = (self.start - pos).manhattanLength() < 4
+            if click and self.target is None:
+                rect = QRect(pos, QSize(min(180, self.width()), min(48, self.height())))
+                rect.moveRight(min(rect.right(), self.width() - 1))
+                rect.moveBottom(min(rect.bottom(), self.height() - 1))
+            self.start = self.end = None
+            self.update()
+            if rect.width() >= 5 and rect.height() >= 5:
+                x, y = self.mapping.to_page(rect.left(), rect.top())
+                u, v = self.mapping.to_page(rect.right(), rect.bottom())
+                self.box_changed.emit(
+                    self.target, (min(x, u), min(y, v), max(x, u), max(y, v)), click
+                )
+            return
         if self.mode == "Nota":
             # Use a page-sized icon independent of zoom, even on rotated pages.
             x, y = self.mapping.to_page(pos.x(), pos.y())
@@ -185,6 +277,7 @@ class PdfEditor(QWidget):
             self.addAction(action)
         menu.addSeparator()
         for label, fn in (
+            ("Rellenar formulario de esta página…", self.edit_fields),
             ("Girar 90°", self.rotate),
             ("Recortar o dividir páginas…", self.crop_or_split),
             ("Reconocer texto (OCR)…", self.ocr),
@@ -243,7 +336,7 @@ class PdfEditor(QWidget):
             control.setToolTip(name)
             tools.addWidget(control)
         self.mode = QComboBox()
-        self.mode.addItems(["Seleccionar", "Resaltar", "Nota"])
+        self.mode.addItems(["Seleccionar", "Resaltar", "Nota", "Caja de texto", "Formulario"])
         self.mode.setAccessibleName("Herramienta de página")
         tools.addWidget(self.mode)
         self.copy = button("Copiar", self.copy_text)
@@ -316,6 +409,8 @@ class PdfEditor(QWidget):
         self.query.textChanged.connect(self.restart_search)
         self.query.returnPressed.connect(lambda: self.select_hit(1))
         self.canvas.picked.connect(self.mark_area)
+        self.canvas.box_changed.connect(self.edit_box)
+        self.canvas.field_clicked.connect(self.edit_fields)
         for key, fn in (
             ("Ctrl+C", self.copy_text),
             ("Ctrl+P", self.print_dialog),
@@ -447,7 +542,14 @@ class PdfEditor(QWidget):
         self.thumb_timer.start(1)
 
     def set_mode(self, mode):
+        self.canvas.setCursor(Qt.CrossCursor)
         self.canvas.mode = mode
+        self.canvas.start = self.canvas.end = None
+        self.canvas.entries = []
+        if self.page is not None and mode == "Caja de texto":
+            self.canvas.entries = [(i,rect) for i,rect,_ in text_boxes(self.page)]
+        elif self.page is not None and mode == "Formulario":
+            self.canvas.entries = [(f.index,f.rect) for f in fields(self.page,self.doc.formenv)]
         self.canvas.boxes = []
         self.selected_text = ""
         self.copy.setEnabled(False)
@@ -456,6 +558,8 @@ class PdfEditor(QWidget):
             {
                 "Seleccionar": "Arrastra sobre el texto para copiarlo.",
                 "Resaltar": "Arrastra sobre el fragmento que quieras resaltar.",
+                "Caja de texto": "Clic para escribir o editar. Arrastra la caja para moverla o su esquina para cambiar el tamaño.",
+                "Formulario": "Haz clic en un campo para rellenar el formulario de esta página.",
                 "Nota": "Haz clic donde quieras colocar la nota.",
             }[mode]
         )
@@ -582,6 +686,52 @@ class PdfEditor(QWidget):
             return True
         QMessageBox.information(self, "PDF protegido", "El documento restringe esta operación.")
         return False
+
+    def edit_box(self, index, rect, click):
+        if self.page is None or not self.allowed(5):
+            return
+        existing = {i: (bounds, text) for i, bounds, text in text_boxes(self.page)}
+        text = existing[index][1] if index is not None else ""
+        if index is None or click:
+            text, ok = QInputDialog.getMultiLineText(
+                self, "Caja de texto", "Texto de la caja", text
+            )
+            if not ok:
+                return
+            if index is not None:
+                rect = existing[index][0]
+        if index is not None and existing[index] == (rect, text):
+            return
+        if not text.strip() and index is None:
+            return
+
+        def change():
+            with closing(self.doc[self.index]) as page:
+                if text.strip():
+                    write_box(page, index, rect, text)
+                elif not raw.FPDFPage_RemoveAnnot(page, index):
+                    raise ValueError("No se pudo quitar la caja.")
+
+        self.apply_edit(change, self.index)
+
+    def edit_fields(self, focus=None):
+        if self.page is None or not (self.permissions & 32 or self.allowed(8)):
+            return
+        items = fields(self.page, self.doc.formenv)
+        if not items:
+            QMessageBox.information(
+                self, "Formulario", "Esta página no tiene campos AcroForm editables."
+            )
+            return
+        dialog = FieldsDialog(items, focus, self)
+        if dialog.exec() == QDialog.Accepted and (changes := dialog.changes()):
+
+            def change():
+                with closing(self.doc[self.index]) as page:
+                    fill_fields(page, self.doc.formenv, changes)
+
+            self.apply_edit(change, self.index)
+        dialog.deleteLater()
 
     def mark_area(self, bounds):
         if self.page is None:
