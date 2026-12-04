@@ -139,6 +139,69 @@ class StudioTests(unittest.TestCase):
         self.assertEqual(ht.book.source.read(ht.book.entries[1]), self.png)
         self.assertEqual(self.source.read_bytes(), original)
 
+    def test_live_balloon_fit_resize_overflow_and_project(self):
+        from lettering import dialogue_fit, read_project, write_project
+
+        ht = self.ht
+        self.assertTrue(ht.open_document(self.source))
+        original = ht.canvas.image.copy()
+        initial_rect = [90., 70., 125., 55.]
+
+        def check(dialog):
+            dialog.show()
+            self.app.processEvents()
+            preview = dialog.preview
+            blank_preview = preview.grab().toImage()
+            dialog.size.setValue(32)
+            dialog.text.setPlainText("Una traducción mucho más extensa que el texto original.")
+            self.assertNotEqual(preview.grab().toImage(), blank_preview)
+            fitted, clipped = preview.fit
+            self.assertLess(fitted, 32)
+            self.assertFalse(clipped)
+            self.assertIn(f"{fitted} px", dialog.fit_status.text())
+            dialog.auto_fit.setChecked(False)
+            self.assertEqual(preview.fit, (32, True))
+            self.assertIn("Desborde", dialog.fit_status.text())
+            corner = preview.transform().map(preview.area.bottomRight()).toPoint()
+            end = corner + QPointF(20, 15).toPoint()
+            QTest.mousePress(preview, Qt.LeftButton, pos=corner)
+            QTest.mouseMove(preview, end)
+            QTest.mouseRelease(preview, Qt.LeftButton, pos=end)
+            self.assertGreater(preview.area.width(), initial_rect[2])
+            self.assertGreater(preview.area.height(), initial_rect[3])
+            dialog.text.setPlainText("Sol")
+            self.assertEqual(preview.fit, (32, False))
+            self.assertNotIn("Desborde", dialog.fit_status.text())
+            self.assertEqual(ht.canvas.image, original)
+            return QDialog.Accepted
+
+        with patch.object(LetterDialog, "exec", check):
+            ht.letter(initial_rect)
+        layer = ht.layers[0][0]
+        self.assertFalse(layer["auto_fit"])
+        self.assertEqual(dialogue_fit(layer), (32, False))
+        applied = ht.canvas.image.copy()
+        self.assertNotEqual(applied, original)
+
+        def cancel(dialog):
+            dialog.text.setPlainText("Descartar")
+            dialog.auto_fit.setChecked(True)
+            return QDialog.Rejected
+
+        with patch.object(LetterDialog, "exec", cancel):
+            ht.letter(layer["rect"], 0)
+        self.assertEqual(ht.canvas.image, applied)
+        ht.history.undo()
+        self.assertEqual(ht.canvas.image, original)
+        ht.history.redo()
+        project = self.root / "Globo.bht"
+        write_project(project, ht.book, 0, ht.layers)
+        self.assertEqual(read_project(project)[3][0][0], layer)
+        target = self.root / "Globo.cbz"
+        self.assertTrue(export_comic(target, ht.book, ht.layers, lambda _: True))
+        with closing(Book(target)) as book:
+            self.assertEqual(page_image(book, 0).convertToFormat(applied.format()), applied)
+
     def test_cancel_safety_fonts_and_pdf(self):
         ht = self.ht
         pdf = self.root / "Prueba.pdf"
@@ -163,7 +226,7 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(len(ht.fonts), 10)
         extra = next((f for f in available if f not in ht.fonts), None)
         if extra:
-            dialog = LetterDialog(ht, None)
+            dialog = LetterDialog(ht, None, [10, 10, 100, 50])
             with patch.object(QInputDialog, "getItem", return_value=(extra, True)):
                 dialog.add_font()
             self.assertEqual(dialog.family.currentText(), extra)

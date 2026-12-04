@@ -18,6 +18,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QButtonGroup,
+    QCheckBox,
     QColorDialog,
     QComboBox,
     QDialog,
@@ -37,12 +38,14 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSpinBox,
+    QStyle,
     QVBoxLayout,
     QWidget,
 )
 
 from books import Book
-from lettering import composite, draw_layer, export_comic, page_image, read_project, write_project
+from balloon_preview import BalloonPreview
+from lettering import composite, dialogue_fit, draw_layer, export_comic, page_image, read_project, write_project
 from theme import ASSETS, bundled_family, cover_art, glyph
 
 DEFAULT_FONTS = (
@@ -233,15 +236,19 @@ class LayerChange(QUndoCommand):
 
 
 class LetterDialog(QDialog):
-    def __init__(self, editor, existing):
+    def __init__(self, editor, existing, rect, position=None):
         super().__init__(editor)
         self.setWindowTitle("Editar traducción" if existing else "Escribir traducción")
-        self.resize(450, 325)
+        self.resize(760, 445)
         self.remove = False
         self.editor = editor
         layout = QVBoxLayout(self)
+        body = QHBoxLayout()
+        layout.addLayout(body, 1)
+        controls = QVBoxLayout()
+        body.addLayout(controls, 1)
         form = QFormLayout()
-        layout.addLayout(form)
+        controls.addLayout(form)
         row = QHBoxLayout()
         self.family = QComboBox()
         self.family.addItems(editor.fonts)
@@ -258,7 +265,10 @@ class LetterDialog(QDialog):
         self.size.setRange(1, 512)
         self.size.setSuffix(" px")
         self.size.setValue(existing["size"] if existing else editor.last_size)
-        form.addRow("Tamaño máximo", self.size)
+        form.addRow("Tamaño de letra", self.size)
+        self.auto_fit = QCheckBox("Reducir tamaño para encajar")
+        self.auto_fit.setChecked(existing.get("auto_fit", True) if existing else True)
+        form.addRow(self.auto_fit)
         self.ink = QPushButton()
         self.set_ink(existing["color"] if existing else editor.last_ink)
         self.ink.clicked.connect(self.pick_ink)
@@ -267,7 +277,32 @@ class LetterDialog(QDialog):
         self.text.setPlaceholderText("Escribe la traducción del globo…")
         self.text.setPlainText(existing["text"] if existing else "")
         self.text.setAccessibleName("Traducción")
-        layout.addWidget(self.text)
+        controls.addWidget(self.text, 1)
+        layers = editor.layers.get(editor.index, [])
+        background = editor.canvas.image if position is None else composite(editor.base, layers[:position])
+        above = [] if position is None else layers[position+1:]
+        right = QVBoxLayout()
+        body.addLayout(right, 1)
+        right.addWidget(QLabel("Vista previa del globo"))
+        self.preview = BalloonPreview(background, above, rect)
+        right.addWidget(self.preview, 1)
+        hint = QLabel("Arrastra un borde o una esquina para ajustar la caja.")
+        hint.setWordWrap(True)
+        right.addWidget(hint)
+        feedback = QHBoxLayout()
+        layout.addLayout(feedback)
+        self.warning_icon = QLabel()
+        self.warning_icon.setPixmap(self.style().standardIcon(QStyle.SP_MessageBoxWarning).pixmap(18, 18))
+        feedback.addWidget(self.warning_icon)
+        self.fit_status = QLabel()
+        self.fit_status.setWordWrap(True)
+        feedback.addWidget(self.fit_status, 1)
+        self.preview.resized.connect(self.refresh_preview)
+        self.text.textChanged.connect(self.refresh_preview)
+        self.size.valueChanged.connect(self.refresh_preview)
+        self.family.currentTextChanged.connect(self.refresh_preview)
+        self.auto_fit.toggled.connect(self.refresh_preview)
+        self.refresh_preview()
         self.family.currentTextChanged.connect(self.preview_font)
         self.preview_font(self.family.currentText())
         buttons = QDialogButtonBox()
@@ -284,6 +319,32 @@ class LetterDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.text.setFocus()
+
+    def draft(self):
+        area = self.preview.area
+        layer = {"kind": "text", "rect": [area.x(), area.y(), area.width(), area.height()],
+                 "font": self.family.currentText(), "size": self.size.value(), "color": self.color,
+                 "text": self.text.toPlainText().strip()}
+        if not self.auto_fit.isChecked():
+            layer["auto_fit"] = False
+        return layer
+
+    def refresh_preview(self):
+        layer = self.draft()
+        size, clipped = dialogue_fit(layer)
+        self.preview.layer = layer
+        self.preview.fit = size, clipped
+        if not layer["text"]:
+            status = ""
+        elif clipped:
+            status = "Desborde: parte de la traducción quedará fuera. Amplía la caja o reduce la letra."
+        elif size < layer["size"]:
+            status = f"El texto rebasa la caja a {layer['size']} px. Se ajustó a {size} px y cabe completo."
+        else:
+            status = f"La traducción cabe a {size} px."
+        self.warning_icon.setVisible(bool(layer["text"]) and clipped)
+        self.fit_status.setText(status)
+        self.preview.update()
 
     def preview_font(self, family):
         self.text.document().setDefaultFont(QFont(family, 14))
@@ -315,6 +376,7 @@ class LetterDialog(QDialog):
         color = QColorDialog.getColor(QColor(self.color), self, "Color de la traducción")
         if color.isValid():
             self.set_ink(color.name())
+            self.refresh_preview()
 
 
 def action(text, fn, icon=None):
@@ -556,7 +618,7 @@ class LetteringEditor(QWidget):
 
     def letter(self, rect, position=None):
         old = self.layers[self.index][position] if position is not None else None
-        dialog = LetterDialog(self, old)
+        dialog = LetterDialog(self, old, rect, position)
         if dialog.exec() == QDialog.Accepted:
             if dialog.remove:
                 self.change(None, position)
@@ -564,17 +626,7 @@ class LetteringEditor(QWidget):
                 self.last_font = dialog.family.currentText()
                 self.last_size = dialog.size.value()
                 self.last_ink = dialog.color
-                self.change(
-                    {
-                        "kind": "text",
-                        "rect": rect,
-                        "font": self.last_font,
-                        "size": self.last_size,
-                        "color": self.last_ink,
-                        "text": dialog.text.toPlainText().strip(),
-                    },
-                    position,
-                )
+                self.change(dialog.draft(), position)
         dialog.deleteLater()
 
     def change(self, new, position=None):

@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QPointF, QRectF, QSaveFile, Qt
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPainterPath, QPen
 
 from books import MAX_ENTRY
 from catalog import FORMATS
@@ -32,7 +32,35 @@ def stroke_path(points):
     return path
 
 
-def draw_layer(painter, layer):
+DIALOGUE_FLAGS = Qt.AlignCenter | Qt.TextWordWrap
+
+
+def dialogue_fit(layer):
+    """Return the rendered pixel size and whether any text would be clipped."""
+    area = QRectF(*layer["rect"])
+    font = QFont(layer["font"])
+
+    def fits(size):
+        font.setPixelSize(size)
+        bounds = QFontMetricsF(font).boundingRect(area, DIALOGUE_FLAGS, layer["text"])
+        return bounds.width() <= area.width() and bounds.height() <= area.height()
+
+    requested = layer["size"]
+    if fits(requested):
+        return requested, False
+    if not layer.get("auto_fit", True):
+        return requested, True
+    low, high = 1, requested
+    while low < high:
+        mid = (low + high + 1) // 2
+        if fits(mid):
+            low = mid
+        else:
+            high = mid - 1
+    return low, not fits(low)
+
+
+def draw_layer(painter, layer, fit=None):
     color = QColor(layer["color"])
     kind = layer["kind"]
     if kind == "brush":
@@ -49,23 +77,12 @@ def draw_layer(painter, layer):
         return
     painter.setPen(color)
     font = QFont(layer["font"])
-    flags = Qt.AlignCenter | Qt.TextWordWrap
-    # Fit dialogue within its balloon, using the chosen size as an upper bound.
-    low, high = 1, layer["size"]
-    while low < high:
-        mid = (low + high + 1) // 2
-        font.setPixelSize(mid)
-        painter.setFont(font)
-        bounds = painter.boundingRect(rect, flags, layer["text"])
-        if bounds.width() <= rect.width() and bounds.height() <= rect.height():
-            low = mid
-        else:
-            high = mid - 1
-    font.setPixelSize(low)
+    size, _ = fit if fit is not None else dialogue_fit(layer)
+    font.setPixelSize(size)
     painter.setFont(font)
     painter.save()
-    painter.setClipRect(rect)
-    painter.drawText(rect, flags, layer["text"])
+    painter.setClipRect(rect, Qt.IntersectClip)
+    painter.drawText(rect, DIALOGUE_FLAGS, layer["text"])
     painter.restore()
 
 
@@ -131,6 +148,7 @@ def valid_layer(layer):
         and isinstance(layer.get("text"), str)
         and isinstance(layer.get("font"), str)
         and bool(layer["font"])
+        and type(layer.get("auto_fit", True)) is bool
         and type(layer.get("size")) is int
         and 1 <= layer["size"] <= 512
     )

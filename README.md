@@ -78,6 +78,8 @@ Entra en **HT**, en el extremo derecho de las pestañas, o usa **Abrir en HT…*
 
 1. Usa **Cubrir área** para tapar el texto original o **Pincel** para limpiar cerca del borde de un globo. **Tomar color** recoge el tono de la página. Puedes ampliar el lienzo con **+** y deshacer una intervención con **Ctrl+Z**.
 2. Con **Rotular**, arrastra un recuadro, escribe la traducción y elige fuente, tinta y tamaño máximo. El texto se centra y ajusta al espacio. Para editarlo o quitarlo, vuelve a pulsar sobre él con **Rotular**.
+   En **Escribir traducción**, la vista previa muestra el texto sobre el globo mientras escribes. Arrastra un borde o una esquina para ajustar el área. **Reducir tamaño para encajar** muestra el tamaño efectivo cuando la traducción rebasa el tamaño elegido. Desactiva la opción para mantener la letra fija y ver si se recorta. **Aplicar** guarda el texto y el área como una sola edición que puedes deshacer.
+
 3. **Guardar proyecto…** crea un archivo `.bht` con las ediciones por página. Conserva también el documento original. Puedes volver a abrir el proyecto desde HT y localizar el original si lo has movido.
 4. **Exportar cómic…** genera un CBR o CBZ completo. Las páginas editadas se exportan como PNG. Las imágenes sin ediciones conservan sus datos originales. Las páginas PDF se rasterizan a 144 ppp, con el límite de trabajo de 12 megapíxeles y 16 000 píxeles por lado.
 
