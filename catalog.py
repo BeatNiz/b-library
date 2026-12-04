@@ -404,6 +404,28 @@ class Catalog:
         books = [row for row in rows if Path(row[0]).suffix.lower() in FORMATS]
         return [row[0] for row in sorted(books, key=lambda r: volume_key(r[:2], r[2]))]
 
+    def next_to_read(self):
+        """El primer tomo pendiente después de uno completado, por serie reciente."""
+        series = self.db.execute(
+            "SELECT f.shelf FROM shelves s JOIN library_files f ON f.shelf=s.name "
+            "WHERE s.is_series=1 GROUP BY f.shelf "
+            "HAVING min(f.read_state)<2 AND max(f.read_state)=2 "
+            "ORDER BY max(f.completed_at) DESC, f.shelf"
+        )
+        for shelf, in series:
+            rows = self.db.execute(
+                "SELECT path,volume_order,title,read_state FROM library_files WHERE shelf=?", (shelf,)
+            )
+            volumes = sorted((r for r in rows if Path(r[0]).suffix.lower() in FORMATS),
+                             key=lambda r: volume_key(r[:2], r[2]))
+            started = False
+            for path, _, title, state in volumes:
+                if state == 2:
+                    started = True
+                elif started:
+                    return path, title or Path(path).stem, shelf
+        return None
+
     def order_volumes(self, shelf, paths):
         with self.db:
             self.db.execute("BEGIN IMMEDIATE")

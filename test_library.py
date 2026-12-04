@@ -700,6 +700,30 @@ class LibraryTests(unittest.TestCase):
             restore_library(w.db, read_backup(copy), {})
             self.assertEqual(w.catalog.shelf_entries(), [(shelf, 1, 0, 0)])
 
+    def test_next_read_survives_another_book_and_opens_the_ordered_volume(self):
+        w = self.window
+        shelf = w.catalog.add_shelf("", "Manga")
+        volumes = [self.root / name for name in ("Uno.txt", "Dos.txt", "Tres.txt")]
+        other = self.root / "Otra lectura.txt"
+        for path in [*volumes, other]:
+            path.write_text("Una escena de prueba.\n" * 500, encoding="utf-8")
+        w.catalog.add(volumes, shelf)
+        w.catalog.add([other])
+        w.catalog.set_series(shelf, True)
+        w.catalog.order_volumes(shelf, [str(volumes[i]) for i in (1, 0, 2)])
+        w.catalog.set_state([volumes[1]], 2)
+        w.open_book(other)
+        w.home()
+        panel = w.collection
+        self.assertEqual(panel.recommendation, (str(volumes[0]), "Uno", shelf))
+        self.assertEqual(w.collection_header.path, str(other))
+        panel.next_read.click()
+        self.assertEqual(w.path, str(volumes[0]))
+        w.home()
+        w.catalog.set_state(volumes, 2)
+        panel.reload()
+        self.assertTrue(panel.next_read.isHidden())
+
     def test_series_navigation_filters_and_relink(self):
         w = self.window
         c = w.collection

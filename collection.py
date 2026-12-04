@@ -521,6 +521,16 @@ class Collection(QWidget):
         self.cover_loader = cover_loader
         self.visible_covers = {}
         layout = QVBoxLayout(self)
+        self.recommendation = None
+        if not favorites:
+            self.next_read = QPushButton()
+            self.next_read.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            self.next_read.setIconSize(QSize(32, 42))
+            self.next_read.setStyleSheet("text-align:left;padding:3px 10px;")
+            self.next_read.setCursor(Qt.PointingHandCursor)
+            self.next_read.clicked.connect(lambda: self.opened.emit(self.recommendation[0]))
+            layout.addWidget(self.next_read)
+            self.reading_changed.connect(self.refresh_next_read)
         layout.setContentsMargins(0, 10, 0, 0)
         layout.setSpacing(10)
         split = QSplitter()
@@ -830,6 +840,31 @@ class Collection(QWidget):
         self.shelf_nodes = nodes
         self.tree.blockSignals(False)
         self.selected_folder(self.tree.currentItem())
+
+        if not self.favorites:
+            self.refresh_next_read()
+
+    def refresh_next_read(self):
+        entry = self.catalog.next_to_read()
+        self.next_read.setVisible(bool(entry))
+        if entry == self.recommendation:
+            return
+        self.recommendation = entry
+        if self.cover_loader:
+            self.cover_loader.cancel(self.next_read)
+        if entry:
+            path, title, shelf = entry
+            caption = f"Siguiente por leer  ·  {shelf.rpartition('/')[2]}  ·  {title}"
+            self.next_read.setText(caption.replace("&", "&&"))
+            self.next_read.setAccessibleName(caption)
+            self.next_read.setToolTip(f"{caption}\n{path}")
+            self.next_read.setIcon(glyph("book"))
+            if self.cover_loader:
+                self.cover_loader.request(self.next_read, [path], self.next_cover_loaded)
+
+    def next_cover_loaded(self, path, icon, _missing):
+        if self.recommendation and self.recommendation[0] == path and not icon.isNull():
+            self.next_read.setIcon(icon)
 
     def add_folder_mark(self, item, shelf, mark, checked, column):
         if mark == "favorite":

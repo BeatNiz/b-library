@@ -10,6 +10,8 @@ Al crear o editar un marcador, puedes añadir varias etiquetas separadas por com
 
 La interfaz está hecha con PySide6 (Qt Widgets). Astro Skull se aplica a la biblioteca, el lector, los menús y los diálogos. En Windows 11, la barra de título nativa usa la paleta del lector.
 
+En **Mi colección**, **Siguiente por leer** muestra un tomo pendiente de una carpeta marcada como serie después de que completes un tomo anterior. Respeta el orden de la serie y da prioridad a la serie con una finalización más reciente. Pulsa la portada o el título para abrirlo.
+
 Las vistas de portadas muestran el formato y la última página leída. La selección lleva un contorno ámbar y una marca de verificación. **Continuar leyendo** en la cabecera abre el último libro en su página guardada. En una ventana baja, la cabecera se compacta para dejar espacio a las portadas.
 
 ## Tutorial guiado

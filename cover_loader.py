@@ -29,7 +29,8 @@ class CoverLoader(QObject):
     def request(self, owner, paths, deliver):
         if self.closed:
             return
-        self.pending = dict.fromkeys((owner, path, deliver) for path in paths)
+        self.cancel(owner)
+        self.pending.update(dict.fromkeys((owner, path, deliver) for path in paths))
         if self.active:
             self.pending.pop(self.active, None)
         if not self.pending:
@@ -39,8 +40,7 @@ class CoverLoader(QObject):
         self.send_next()
 
     def cancel(self, owner):
-        if self.pending and next(iter(self.pending))[0] is owner:
-            self.pending.clear()
+        self.pending = {key: None for key in self.pending if key[0] is not owner}
 
     def send_next(self):
         if self.active or not self.pending or self.process.state() != QProcess.Running:
