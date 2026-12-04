@@ -23,7 +23,7 @@ THEMES = {
     "astro": ("Astro Skull", "astro-skull.webp", "wordmark.svg", "reader.ico"),
     "prisma": ("Prisma", "pink-floyd/prism.webp", "pink-floyd/wordmark.svg", "pink-floyd/prism.ico"),
     "puebla": ("Puebla FC", "puebla/hero.svg", "puebla/wordmark.svg", "puebla/crest.ico"),
-    "flcl": ("FLCL · Primera temporada", "flcl/hero.webp", "flcl/wordmark.svg", "flcl/mark.svg"),
+    "flcl": ("FLCL", "flcl/hero.webp", "flcl/wordmark.svg", "flcl/mark.svg"),
 }
 
 # Only the selected display face is registered when the library opens.
