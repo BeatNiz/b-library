@@ -2,11 +2,13 @@
 
 from contextlib import closing
 from pathlib import Path
+from tempfile import TemporaryFile
+import ctypes
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as raw
 from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QDrag, QIcon, QKeySequence, QPainter, QPen, QPixmap, QShortcut
 from PySide6.QtPrintSupport import QPrintDialog, QPrinter
 from PySide6.QtWidgets import (
     QApplication,
@@ -40,7 +42,6 @@ from pdf_document import (
     add_annotation,
     annotations,
     find_on_page,
-    move_page,
     page_range,
     render_page,
     save_copy,
@@ -116,10 +117,42 @@ def button(text, fn):
     return control
 
 
+class PageOrganizer(QListWidget):
+    dropped = Signal(int)
+
+    def __init__(self):
+        super().__init__()
+        self.setSelectionMode(QListWidget.SelectionMode.ExtendedSelection)
+        self.setDragDropMode(QListWidget.DragDropMode.InternalMove)
+        self.setDefaultDropAction(Qt.MoveAction)
+        self.setToolTip("Ctrl o Mayús para seleccionar varias páginas. Arrastra para reordenarlas.")
+
+    def startDrag(self, actions):
+        drag = QDrag(self)
+        drag.setMimeData(self.model().mimeData(self.selectedIndexes()))
+        drag.exec(Qt.MoveAction)
+
+    def dropEvent(self, event):
+        if event.source() is not self:
+            event.ignore()
+            return
+        point = event.position().toPoint()
+        item = self.itemAt(point)
+        boundary = self.count() if item is None else self.row(item) + int(
+            point.y() > self.visualItemRect(item).center().y()
+        )
+        event.acceptProposedAction()
+        self.dropped.emit(boundary)
+
+
 class PdfEditor(QWidget):
     def __init__(self):
         super().__init__()
         self.doc = self.page = self.path = self.password = None
+        self.history_source = None
+        self.undo_stack = []
+        self.redo_stack = []
+        self.revision = self.saved_revision = object()
         self.index = 0
         self.dirty = False
         self.hits = []
@@ -144,6 +177,13 @@ class PdfEditor(QWidget):
         line.addWidget(self.save_button)
         self.more = QPushButton("Documento")
         menu = QMenu(self.more)
+        self.undo_action = menu.addAction("Deshacer", lambda: self.travel(self.undo_stack, self.redo_stack))
+        self.redo_action = menu.addAction("Rehacer", lambda: self.travel(self.redo_stack, self.undo_stack))
+        for action, keys in ((self.undo_action, ["Ctrl+Z"]), (self.redo_action, ["Ctrl+Y", "Ctrl+Shift+Z"])):
+            action.setShortcuts([QKeySequence(key) for key in keys])
+            action.setShortcutContext(Qt.WidgetWithChildrenShortcut)
+            self.addAction(action)
+        menu.addSeparator()
         for label, fn in (
             ("Girar 90°", self.rotate),
             ("Mover página…", self.move),
@@ -209,7 +249,8 @@ class PdfEditor(QWidget):
         self.notes_button = button("Anotaciones…", self.list_notes)
         tools.addWidget(self.notes_button)
         split = QSplitter()
-        self.thumbs = QListWidget()
+        self.thumbs = PageOrganizer()
+        self.thumbs.dropped.connect(self.drop_pages)
         self.thumbs.setIconSize(QSize(70, 86))
         self.thumbs.setAccessibleName("Miniaturas de páginas")
         self.thumbs.setMinimumWidth(84)
@@ -217,6 +258,9 @@ class PdfEditor(QWidget):
         self.sidebar = QTabWidget()
         self.sidebar.setMaximumWidth(275)
         self.sidebar.addTab(self.thumbs, "Páginas")
+        self.thumbs.itemSelectionChanged.connect(self.selection_changed)
+        self.thumbs.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.thumbs.customContextMenuRequested.connect(self.page_menu)
         self.outline = QTreeWidget()
         self.outline.setHeaderHidden(True)
         self.outline.setIndentation(12)
@@ -283,6 +327,8 @@ class PdfEditor(QWidget):
         self.update_header()
 
     def update_header(self):
+        self.undo_action.setEnabled(bool(self.undo_stack))
+        self.redo_action.setEnabled(bool(self.redo_stack))
         loaded = self.doc is not None
         for control in (self.open_button, self.save_button, self.more):
             control.setVisible(loaded)
@@ -388,8 +434,10 @@ class PdfEditor(QWidget):
         self.number.setValue(index + 1)
         self.number.blockSignals(False)
         self.thumbs.blockSignals(True)
-        self.thumbs.setCurrentRow(index)
+        if self.thumbs.currentRow() != index or not self.thumbs.selectedItems():
+            self.thumbs.setCurrentRow(index)
         self.thumbs.blockSignals(False)
+        self.selection_changed()
         self.back.setEnabled(index > 0)
         self.forward.setEnabled(index + 1 < len(self.doc))
         self.set_mode(self.mode.currentText())
@@ -559,8 +607,10 @@ class PdfEditor(QWidget):
                 note, ok = QInputDialog.getMultiLineText(self, "Añadir nota", "Comentario")
                 if not ok or not note.strip():
                     return
-            add_annotation(self.page, bounds, note)
-            self.edited()
+            def change():
+                with closing(self.doc[self.index]) as page:
+                    add_annotation(page, bounds, note)
+            self.apply_edit(change, self.index)
         except Exception as exc:
             QMessageBox.warning(self, "Edición del PDF", str(exc))
 
@@ -569,14 +619,6 @@ class PdfEditor(QWidget):
             self.query.copy()
         elif self.selected_text:
             QApplication.clipboard().setText(self.selected_text)
-
-    def edited(self):
-        self.dirty = True
-        self.update_header()
-        item = self.thumbs.item(self.index)
-        if item:
-            item.setData(Qt.UserRole, False)
-        self.goto(self.index)
 
     def list_notes(self):
         if self.page is None:
@@ -600,8 +642,12 @@ class PdfEditor(QWidget):
         )
 
         def delete():
-            if raw.FPDFPage_RemoveAnnot(self.page, items.currentItem().data(Qt.UserRole)):
-                self.edited()
+            annot = items.currentItem().data(Qt.UserRole)
+            def change():
+                with closing(self.doc[self.index]) as page:
+                    if not raw.FPDFPage_RemoveAnnot(page, annot):
+                        raise ValueError("No se pudo quitar la anotación.")
+            if self.apply_edit(change, self.index):
                 dialog.accept()
 
         remove.clicked.connect(delete)
@@ -611,53 +657,151 @@ class PdfEditor(QWidget):
         dialog.exec()
         dialog.deleteLater()
 
+    def selection_changed(self):
+        count = len(self.thumbs.selectedItems())
+        self.sidebar.setTabText(0, f"Páginas ({count})" if count > 1 else "Páginas")
+
+    def page_menu(self, point):
+        item = self.thumbs.itemAt(point)
+        if item is None:
+            return
+        if not item.isSelected():
+            self.thumbs.setCurrentItem(item)
+        menu = QMenu(self)
+        for title, fn in (("Girar selección 90°", self.rotate), ("Mover selección…", self.move),
+                          ("Exportar selección…", self.export_pages), ("Eliminar selección…", self.delete_page)):
+            menu.addAction(title, fn)
+        menu.exec(self.thumbs.viewport().mapToGlobal(point))
+
+    def selected_pages(self):
+        return sorted(self.thumbs.row(item) for item in self.thumbs.selectedItems()) or [self.index]
+
+    def snapshot(self):
+        stream = TemporaryFile()
+        try:
+            self.doc.save(stream)
+            stream.seek(0)
+            return stream, self.index, self.revision
+        except Exception:
+            stream.close()
+            raise
+
+    def restore(self, state):
+        stream, index, revision = state
+        stream.seek(0)
+        replacement = pdfium.PdfDocument(stream, password=self.password)
+        try:
+            replacement.init_forms()
+        except Exception:
+            replacement.close()
+            raise
+        self.clear_page()
+        self.doc.close()
+        if self.history_source is not None:
+            self.history_source.close()
+        self.history_source = stream
+        self.doc = replacement
+        self.revision = revision
+        self.dirty = revision is not self.saved_revision
+        self.rebuild_pages(index)
+        self.update_header()
+
+    def travel(self, source, destination):
+        if not source:
+            return
+        current = None
+        try:
+            current = self.snapshot()
+            self.restore(source[-1])
+        except Exception as exc:
+            if current:
+                current[0].close()
+            QMessageBox.warning(self, "Historial del PDF", str(exc))
+            return
+        source.pop()
+        destination.append(current)
+        self.update_header()
+
+    def apply_edit(self, change, index):
+        try:
+            before = self.snapshot()
+        except Exception as exc:
+            QMessageBox.warning(self, "Historial del PDF", str(exc))
+            return False
+        self.clear_page()
+        try:
+            change()
+        except Exception as exc:
+            self.restore(before)
+            QMessageBox.warning(self, "Edición del PDF", str(exc))
+            return False
+        for state in self.redo_stack:
+            state[0].close()
+        self.redo_stack.clear()
+        self.undo_stack.append(before)
+        if len(self.undo_stack) > 12:
+            self.undo_stack.pop(0)[0].close()
+        self.revision = object()
+        self.dirty = True
+        self.rebuild_pages(index)
+        self.update_header()
+        return True
+
     def rotate(self):
-        if self.page is not None and self.allowed(3):
-            self.page.set_rotation((self.page.get_rotation() + 90) % 360)
-            self.edited()
+        if self.page is None or not self.allowed(3):
+            return
+        pages = self.selected_pages()
+
+        def change():
+            for number in pages:
+                with closing(self.doc[number]) as page:
+                    page.set_rotation((page.get_rotation() + 90) % 360)
+        if self.apply_edit(change, self.index):
+            for number in pages:
+                self.thumbs.item(number).setSelected(True)
+
+    def drop_pages(self, boundary):
+        pages = self.selected_pages()
+        self.move_group(pages, boundary - sum(number < boundary for number in pages))
+
+    def move_group(self, pages, dest):
+        if not (self.permissions & 8 or self.allowed(10)):
+            return
+        if pages == list(range(dest, dest + len(pages))):
+            return
+
+        def change():
+            indices = (ctypes.c_int * len(pages))(*pages)
+            if not raw.FPDF_MovePages(self.doc, indices, len(pages), dest):
+                raise ValueError("No se pudieron mover las páginas.")
+        if self.apply_edit(change, dest):
+            for i in range(dest, dest + len(pages)):
+                self.thumbs.item(i).setSelected(True)
 
     def move(self):
-        if self.page is None or not (self.permissions & 8 or self.allowed(10)):
+        if self.page is None:
             return
-        n, ok = QInputDialog.getInt(
-            self, "Mover página", "Nueva posición", self.index + 1, 1, len(self.doc)
-        )
-        if ok and n != self.index + 1:
-            self.clear_page()
-            try:
-                move_page(self.doc, self.index, n - 1)
-            except ValueError as exc:
-                QMessageBox.warning(self, "Mover página", str(exc))
-                self.rebuild_pages(self.index)
-                return
-            self.dirty = True
-            self.update_header()
-            self.rebuild_pages(n - 1)
+        pages = self.selected_pages()
+        n, ok = QInputDialog.getInt(self, "Mover páginas", "Posición final de la primera página",
+                                    pages[0] + 1, 1, len(self.doc) - len(pages) + 1)
+        if ok:
+            self.move_group(pages, n - 1)
 
     def delete_page(self):
         if self.page is None or not (self.permissions & 8 or self.allowed(10)):
             return
-        if len(self.doc) == 1:
-            QMessageBox.information(
-                self, "Eliminar página", "El PDF debe conservar al menos una página."
-            )
+        pages = self.selected_pages()
+        if len(pages) == len(self.doc):
+            QMessageBox.information(self, "Eliminar páginas", "El PDF debe conservar al menos una página.")
             return
-        if (
-            QMessageBox.question(
-                self,
-                "Eliminar página",
-                f"¿Quitar la página {self.index+1} de la copia?",
-                QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No,
-            )
-            != QMessageBox.Yes
-        ):
+        if QMessageBox.question(self, "Eliminar páginas", f"¿Quitar {len(pages)} página(s) de la copia?",
+                                QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
-        self.clear_page()
-        self.doc.del_page(self.index)
-        self.dirty = True
-        self.update_header()
-        self.rebuild_pages(min(self.index, len(self.doc) - 1))
+
+        def change():
+            for number in reversed(pages):
+                self.doc.del_page(number)
+        self.apply_edit(change, min(pages[0], len(self.doc) - len(pages) - 1))
 
     def choose_pages(self, title, count, default):
         text, accepted = QInputDialog.getText(
@@ -690,40 +834,29 @@ class PdfEditor(QWidget):
                 )
                 if not accepted:
                     return
-                self.clear_page()
-                self.doc.import_pages(source, pages, index - 1)
+                self.apply_edit(lambda: self.doc.import_pages(source, pages, index - 1), index - 1)
         except (OSError, ValueError, pdfium.PdfiumError) as exc:
             if self.page is None:
                 self.rebuild_pages(self.index)
             QMessageBox.warning(self, title, str(exc))
             return
-        self.dirty = True
-        self.update_header()
-        self.rebuild_pages(index - 1)
 
     def insert_blank(self):
         if self.page is None or not (self.permissions & 8 or self.allowed(10)):
             return
         width, height = self.page.get_size()
         index = self.index + 1
-        self.clear_page()
-        try:
+        def change():
             with closing(self.doc.new_page(width, height, index)):
                 pass
-        except pdfium.PdfiumError as exc:
-            self.rebuild_pages(self.index)
-            QMessageBox.warning(self, "Insertar página en blanco", str(exc))
-            return
-        self.dirty = True
-        self.update_header()
-        self.rebuild_pages(index)
+        self.apply_edit(change, index)
 
     def export_pages(self):
         if self.doc is None or not self.allowed(4):
             return
         title = "Exportar páginas PDF"
         try:
-            pages = self.choose_pages(title, len(self.doc), str(self.index + 1))
+            pages = self.choose_pages(title, len(self.doc), ",".join(str(i + 1) for i in self.selected_pages()))
             if pages is None:
                 return
             target, _ = QFileDialog.getSaveFileName(
@@ -793,6 +926,7 @@ class PdfEditor(QWidget):
             return False
         self.dirty = False
         self.update_header()
+        self.saved_revision = self.revision
         self.status.setText("Copia guardada · " + Path(name).name)
         return True
 
@@ -818,6 +952,14 @@ class PdfEditor(QWidget):
         self.clear_page()
         if self.doc is not None:
             self.doc.close()
+        if self.history_source is not None:
+            self.history_source.close()
+            self.history_source = None
+        for stack in (self.undo_stack, self.redo_stack):
+            for state in stack:
+                state[0].close()
+            stack.clear()
+        self.revision = self.saved_revision = object()
         self.doc = self.path = self.password = None
         self.dirty = False
         self.hits = []

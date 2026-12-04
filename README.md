@@ -143,3 +143,5 @@ Para ejecutar desde el código después de compilar:
 ```
 
 PDFium renderiza los PDF. Pillow procesa las imágenes. El soporte CBR usa rarfile y el descompresor UnRAR de RARLAB. [UnRAR para Windows](https://www.rarlab.com/rar_add.htm) · [Condiciones de RARLAB](https://www.rarlab.com/license.htm).
+
+En **PE → Páginas**, selecciona miniaturas con Ctrl o Mayús y arrastra para cambiar su posición. El menú contextual permite girar, mover, exportar y quitar la selección. **Documento → Deshacer/Rehacer** (Ctrl+Z y Ctrl+Y) conserva las últimas doce ediciones del PDF abierto, incluidas las anotaciones. Usa **Guardar copia…** para conservar el resultado.

@@ -126,6 +126,37 @@ class PdfEditorTests(unittest.TestCase):
         with closing(pdfium.PdfDocument(printed)) as printed_doc:
             self.assertEqual(len(printed_doc), 1)
 
+    def test_group_organizer_history_and_saved_copy(self):
+        pe = self.pe
+        self.assertTrue(pe.open_document(self.source))
+        pe.insert_blank()
+        pe.insert_blank()
+        pe.goto(0)
+        pe.thumbs.item(2).setSelected(True)
+        self.assertEqual(pe.selected_pages(), [0, 2])
+        pe.rotate()
+        self.assertEqual(pe.selected_pages(), [0, 2])
+        pe.drop_pages(4)
+        self.assertEqual(pe.selected_pages(), [2, 3])
+        with closing(pe.doc[2]) as moved:
+            self.assertTrue(find_on_page(moved, "Viaje lunar"))
+            self.assertEqual(moved.get_rotation(), 90)
+        target = self.root / "ordenado.pdf"
+        with patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "")):
+            self.assertTrue(pe.save())
+        pe.undo_action.trigger()
+        self.assertTrue(pe.dirty)
+        with closing(pe.doc[0]) as page:
+            self.assertTrue(find_on_page(page, "Viaje lunar"))
+        pe.redo_action.trigger()
+        self.assertFalse(pe.dirty)
+        pe.undo_action.trigger()
+        pe.undo_action.trigger()
+        with closing(pe.doc[0]) as page:
+            self.assertEqual(page.get_rotation(), 0)
+        pe.insert_blank()
+        self.assertFalse(pe.redo_action.isEnabled())
+
     def test_import_blank_and_export_page_ranges(self):
         pe = self.pe
         original = self.source.read_bytes()
