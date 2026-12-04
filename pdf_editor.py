@@ -187,6 +187,7 @@ class PdfEditor(QWidget):
         for label, fn in (
             ("Girar 90°", self.rotate),
             ("Recortar o dividir páginas…", self.crop_or_split),
+            ("Reconocer texto (OCR)…", self.ocr),
             ("Mover página…", self.move),
             ("Insertar páginas de otro PDF…", self.insert_pages),
             ("Insertar página en blanco", self.insert_blank),
@@ -748,6 +749,66 @@ class PdfEditor(QWidget):
         self.rebuild_pages(index)
         self.update_header()
         return True
+
+    def ocr(self):
+        if self.page is None or not self.allowed(3):
+            return
+        from shutil import copyfileobj
+        from tempfile import TemporaryDirectory
+        from pdf_ocr import OcrOptions, OcrProgress
+        from pdf_ocr_worker import languages
+
+        try:
+            installed = languages()
+            if not installed:
+                raise ValueError("Instala el reconocimiento óptico de caracteres de un idioma en los ajustes de idioma de Windows.")
+            options = OcrOptions(installed, self.selected_pages(), len(self.doc), self)
+            if options.exec() != QDialog.Accepted:
+                return
+            with TemporaryDirectory(prefix="b-library-ocr-") as directory:
+                folder = Path(directory)
+                self.doc.save(folder / "source.pdf")
+                progress = OcrProgress(dict(folder=directory, pages=list(options.pages()),
+                                            language=options.language.currentData(), password=self.password), self)
+                try:
+                    if progress.exec() != QDialog.Accepted:
+                        if progress.error and not progress.cancelled:
+                            raise ValueError(progress.error)
+                        self.status.setText("OCR cancelado.")
+                        return
+                    result = progress.summary
+                finally:
+                    progress.request.clear()
+                    progress.deleteLater()
+                if result["changed"]:
+                    def change():
+                        stream = TemporaryFile()
+                        try:
+                            with (folder / "result.pdf").open("rb") as source:
+                                copyfileobj(source, stream)
+                            stream.seek(0)
+                            candidate = pdfium.PdfDocument(stream, password=self.password)
+                            try:
+                                candidate.init_forms()
+                            except Exception:
+                                candidate.close()
+                                raise
+                        except Exception:
+                            stream.close()
+                            raise
+                        self.doc.close()
+                        if self.history_source is not None:
+                            self.history_source.close()
+                        self.doc, self.history_source = candidate, stream
+                    if not self.apply_edit(change, self.index):
+                        return
+                self.status.setText(f"OCR · Reconocidas: {result['changed']} · Con texto previo: "
+                                    f"{result['skipped']} · Sin texto reconocido: {result['empty']}")
+        except Exception as exc:
+            QMessageBox.warning(self, "Reconocimiento local", str(exc))
+        finally:
+            if 'options' in locals():
+                options.deleteLater()
 
     def crop_or_split(self):
         if self.page is None or not self.allowed(3):

@@ -223,6 +223,60 @@ class PdfEditorTests(unittest.TestCase):
                         self.assertEqual(before.pixelColor(bx, by),
                                          after.pixelColor(int(after.width()*x), int(after.height()*y)))
 
+    def test_local_ocr_searchable_copy_cancel_and_undo(self):
+        from PIL import Image, ImageDraw, ImageFont
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QDialog
+        from pdf_ocr import OcrOptions, OcrProgress
+        from pdf_ocr_worker import languages
+        if not languages():
+            self.skipTest("Windows no tiene idiomas OCR instalados.")
+        pe = self.pe
+        scanned = self.root / "escaneado.pdf"
+        scan = Image.new("RGB", (1200, 350), "white")
+        ImageDraw.Draw(scan).text((50, 90), "123456789", fill="black",
+                                  font=ImageFont.truetype("arial.ttf", 80))
+        scan.save(scanned, resolution=180, save_all=True, append_images=[scan])
+        native = self.root / "mixto.pdf"
+        with closing(pdfium.PdfDocument(scanned)) as doc, closing(pdfium.PdfDocument(self.source)) as other:
+            doc.import_pages(other, [0])
+            doc.save(native)
+        self.assertTrue(pe.open_document(native))
+
+        def choose(dialog):
+            dialog.scope.setCurrentIndex(2)
+            dialog.ranges.setText("2,3")
+            return QDialog.Accepted
+
+        def cancel(dialog):
+            dialog.worker.started.connect(lambda: QTimer.singleShot(0, dialog.reject))
+            return QDialog.exec(dialog)
+
+        with patch.object(OcrOptions, "exec", choose), patch.object(OcrProgress, "exec", cancel):
+            pe.ocr()
+        self.assertFalse(pe.undo_stack)
+        self.assertFalse(pe.dirty)
+        with patch.object(OcrOptions, "exec", choose):
+            pe.ocr()
+        self.assertTrue(pe.dirty)
+        self.assertIn("Con texto previo: 1", pe.status.text())
+        target = self.root / "buscable.pdf"
+        with patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "")):
+            self.assertTrue(pe.save())
+        with (closing(pdfium.PdfDocument(target)) as saved, closing(saved[0]) as first,
+              closing(saved[1]) as recognized, closing(saved[2]) as original_text):
+            self.assertFalse(find_on_page(first, "123456789"))
+            self.assertTrue(find_on_page(recognized, "123456789"))
+            self.assertTrue(find_on_page(original_text, "Viaje lunar"))
+            with closing(first.render()) as a, closing(recognized.render()) as b:
+                self.assertEqual(a.to_pil().tobytes(), b.to_pil().tobytes())
+        pe.undo_action.trigger()
+        with closing(pe.doc[1]) as second:
+            self.assertFalse(find_on_page(second, "123456789"))
+        pe.redo_action.trigger()
+        with closing(pe.doc[1]) as second:
+            self.assertTrue(find_on_page(second, "123456789"))
+
     def test_import_blank_and_export_page_ranges(self):
         pe = self.pe
         original = self.source.read_bytes()

@@ -2,6 +2,10 @@ import sys
 
 # A cover process only needs the library UI when rendering an ebook, never
 # the main window or its panels. Dispatch before importing the desktop UI.
+if __name__ == "__main__" and sys.argv[1:] == ["--ocr-worker"]:
+    from pdf_ocr_worker import main as ocr_main
+    sys.exit(ocr_main())
+
 if __name__ == "__main__" and sys.argv[1:2] == ["--cover-worker"] and len(sys.argv) == 3:
     from cover_worker import run
 
